@@ -1,7 +1,8 @@
 #!/bin/bash
 # install-muse-units.sh — render + install the systemd units for muse-tunnel,
-# muse-listener, and the script-only timer jobs (work-guard-check,
-# okf-threads-sync) from the templates in ./systemd/ (next to this script).
+# muse-listener, the script-only timer jobs (work-guard-check,
+# okf-threads-sync), and the bench-watch path trigger (bench-watch.path +
+# bench-watch.service) from the templates in ./systemd/ (next to this script).
 #
 # Why systemd: the tunnel/listener used to be supervised by a heartbeat
 # watchdog that only notices a death within ~15-30 min, and the processes die
@@ -12,7 +13,7 @@
 # all unless something actually happened.
 #
 # Idempotent: if the installed units already match the render, this is a no-op.
-# Safe to run every minute (the units-ensure hook does): after a VM
+# Safe to run every minute (the muse-units-ensure hook does): after a VM
 # replacement wipes /etc, the next run reinstalls supervision automatically.
 #
 # The egress proxy value is rendered from THIS process's $HTTPS_PROXY at run
@@ -21,6 +22,12 @@
 # the __HTTPS_PROXY__ placeholder, never the value.
 # In the live deployment this script lives at ~/workspace/bin/ with templates
 # in ~/workspace/systemd/; set SRC_DIR to override the template location.
+#
+# HOST RULE (Nov 29, 2026 — learned the hard way): the tunnel/listener units
+# run only on the host whose scripts they point at. Installing them on a host
+# without those scripts crash-loops both services, so the guard below skips
+# any unit whose ExecStart target is absent on THIS host — the same installer
+# is safe to run on any host.
 set -u
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -28,8 +35,9 @@ SRC_DIR="${SRC_DIR:-$HERE/systemd}"
 UNIT_DIR="/etc/systemd/system"
 PROXY="${HTTPS_PROXY:-}"
 
-SERVICES="muse-tunnel muse-listener work-guard-check okf-threads-sync"
+SERVICES="muse-tunnel muse-listener work-guard-check okf-threads-sync bench-watch"
 TIMERS="work-guard-check okf-threads-sync"
+PATHS="bench-watch"
 
 render() {
   python3 - "$1" "$PROXY" <<'PYEOF'
@@ -49,7 +57,7 @@ normalize() { sed -E 's|(Environment=HTTPS_PROXY=).*|\1__HTTPS_PROXY__|' "$1"; }
 
 changed_units=""
 install_one() {
-  # $1 = unit base name, $2 = suffix (service|timer)
+  # $1 = unit base name, $2 = suffix (service|timer|path)
   local name="$1" suffix="$2"
   local tmpl="$SRC_DIR/$name.$suffix.tmpl"
   local dest="$UNIT_DIR/$name.$suffix"
@@ -67,12 +75,37 @@ install_one() {
   rm -f "$rendered"
 }
 
-for name in $SERVICES; do install_one "$name" service; done
+# A unit installs only if its ExecStart target exists on this host.
+exec_target_exists() {
+  local line target first
+  line="$(grep -m1 '^ExecStart=' "$SRC_DIR/$1.service.tmpl" | sed 's/^ExecStart=//')"
+  first="${line%% *}"
+  case "$first" in
+    /usr/bin/python3|/bin/bash|/usr/bin/env) target="$(echo "${line#* }" | cut -d' ' -f1)" ;;
+    *) target="$first" ;;
+  esac
+  [ -n "$target" ] && [ -f "$target" ]
+}
+
+SERVICES_TO_INSTALL=""
+LONG_RUNNING="muse-tunnel muse-listener"
+LONG_RUNNING_TO_INSTALL=""
+for name in $SERVICES; do
+  if exec_target_exists "$name"; then
+    SERVICES_TO_INSTALL="$SERVICES_TO_INSTALL $name"
+    case " $LONG_RUNNING " in *" $name "*) LONG_RUNNING_TO_INSTALL="$LONG_RUNNING_TO_INSTALL $name";; esac
+  else
+    echo "skipping $name.service (ExecStart target absent on this host)" >&2
+  fi
+done
+for name in $SERVICES_TO_INSTALL; do install_one "$name" service; done
 for name in $TIMERS; do install_one "$name" timer; done
+for name in $PATHS; do install_one "$name" path; done
 
 if [ -n "$changed_units" ]; then
   sudo systemctl daemon-reload
-  sudo systemctl enable muse-tunnel.service muse-listener.service work-guard-check.timer okf-threads-sync.timer >/dev/null 2>&1
+  for name in $SERVICES_TO_INSTALL; do sudo systemctl enable "$name.service" >/dev/null 2>&1; done
+  sudo systemctl enable work-guard-check.timer okf-threads-sync.timer bench-watch.path >/dev/null 2>&1
   for unit in $changed_units; do
     if systemctl is-active --quiet "$unit"; then
       sudo systemctl restart "$unit"
@@ -84,7 +117,7 @@ fi
 # Start anything not active (fresh install, post-replacement, stopped unit).
 # The oneshot services (work-guard-check, okf-threads-sync) are timer-driven,
 # so only the long-running services and the timers get started directly.
-for name in muse-tunnel muse-listener; do
+for name in $LONG_RUNNING_TO_INSTALL; do
   if ! systemctl is-active --quiet "$name.service"; then
     sudo systemctl start "$name.service"
     echo "started $name.service"
@@ -94,6 +127,12 @@ for name in $TIMERS; do
   if ! systemctl is-active --quiet "$name.timer"; then
     sudo systemctl start "$name.timer"
     echo "started $name.timer"
+  fi
+done
+for name in $PATHS; do
+  if ! systemctl is-active --quiet "$name.path"; then
+    sudo systemctl start "$name.path"
+    echo "started $name.path"
   fi
 done
 exit 0
