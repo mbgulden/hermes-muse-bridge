@@ -54,8 +54,8 @@ VM_MB=${VM_MB:-0}
 if [ "${EV_MB:-?}" != "?" ] && [ $((EV_MB + VM_MB)) -gt 1024 ]; then
   fail "spool guard: total spool $((EV_MB + VM_MB))MB > 1024MB (box ${EV_MB}MB + vm ${VM_MB}MB)"
 fi
-if [ "${DISK_PCT:-?}" != "?" ] && [ "$DISK_PCT" -gt 92 ]; then
-  fail "spool guard: box disk at ${DISK_PCT}% (>92%)"
+if [ "${DISK_PCT:-?}" != "?" ] && [ "$DISK_PCT" -ge 92 ]; then
+  fail "spool guard: box disk at ${DISK_PCT}% (>=92%)"
 fi
 
 # ── Leg 1: request round-trip ──
