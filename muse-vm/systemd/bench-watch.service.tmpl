@@ -1,0 +1,7 @@
+[Unit]
+Description=Flag stocking-driver wake on bench-file change (t_b455eb79)
+
+[Service]
+Type=oneshot
+Environment=HOME=/home/hatch
+ExecStart=/home/hatch/workspace/bin/bench-watch-flag.sh
