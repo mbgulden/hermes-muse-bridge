@@ -213,6 +213,23 @@ for f in $FILES; do
 
   log "  type=$TYPE from=$FROM skill=$SKILL"
 
+  # Incident routing (gap fix 1, t_d1bd48c3): type=incident used to fall
+  # through to the *) branch below and get "status: declined" + "Unknown
+  # request type" — ~60 box-backup canary filings sat unacted. An incident
+  # now routes to the muse lane as ONE kanban task per unique incident
+  # (dedupe key = source + normalized signature; repeats update the task,
+  # never spawn duplicates). On routing failure, write NO response so the
+  # next watch run retries instead of burying the incident as declined.
+  ROUTED_TASK=""
+  if [ "$TYPE" = "incident" ]; then
+    ROUTED_TASK=$($(dirname "$0")/route-incident.sh "$LOCAL_WORK/${id}.md" "$FROM" "$id" 2>>"$LOG" || true)
+    if [ -z "$ROUTED_TASK" ]; then
+      log "  incident routing FAILED for $id — leaving unprocessed for retry next run"
+      continue
+    fi
+    log "  incident routed: $id -> $ROUTED_TASK"
+  fi
+
   # Build response
   RESP="$LOCAL_WORK/${id}.response.md"
   {
@@ -224,6 +241,10 @@ for f in $FILES; do
     case "$TYPE" in
       escalation)
         echo "status: escalated"
+        ;;
+      incident)
+        echo "status: routed"
+        echo "task: $ROUTED_TASK"
         ;;
       question|judgment|review-request)
         echo "status: needs-clarification"
@@ -246,6 +267,11 @@ for f in $FILES; do
         echo ""
         echo "Your question has been logged. Jimmy will review and respond,"
         echo "or route it to Michael if it needs his input."
+        ;;
+      incident)
+        echo "Incident received and routed to the muse lane as kanban task $ROUTED_TASK."
+        echo ""
+        echo "Repeats of the same incident (same source + signature) update that task instead of opening a duplicate."
         ;;
       judgment)
         echo "Judgment request received. Handler v1 does not auto-judge yet."
@@ -279,6 +305,48 @@ done
 fi
 
 log "=== watch run end (inbox) ==="
+
+# ── Step 2b: Listener-filed incidents (from-hermes) ──
+# Gap fix 1 (t_d1bd48c3): watchdog-external files hd-site incidents via the
+# listener's POST /inbox into ~/workspace/inbox/from-hermes/ — and nothing
+# ever consumed them (61 files sat unread, several from today). Same hole as
+# the box-inbox decline, different intake: route each incident filing to the
+# muse lane via the same helper, then move it to .processed/ so it is never
+# re-routed. Drills (*-drill.md) are test filings — never routed. Filings
+# older than 24h are stale backlog, not live signal — moved unrouted, with
+# the backfill judgment recorded in the gap1 report instead.
+FROM_DIR="$HOME/workspace/inbox/from-hermes"
+PROCESSED_FH="$FROM_DIR/.processed"
+mkdir -p "$PROCESSED_FH"
+for ff in "$FROM_DIR"/*.md; do
+  [ -f "$ff" ] || continue
+  fname=$(basename "$ff")
+  fid="${fname%.md}"
+  case "$fname" in
+    *-drill.md)
+      log "from-hermes: skip drill $fname"
+      mv "$ff" "$PROCESSED_FH/$fname"
+      continue
+      ;;
+  esac
+  case "$fname" in
+    *-incident.md) ;;
+    *) log "from-hermes: skip non-incident $fname"; mv "$ff" "$PROCESSED_FH/$fname"; continue ;;
+  esac
+  FH_AGE=$(( $(date +%s) - $(stat -c %Y "$ff" 2>/dev/null || echo 0) ))
+  if [ "$FH_AGE" -gt 86400 ]; then
+    log "from-hermes: stale backlog $fname (${FH_AGE}s old) — moved unrouted, see gap1 report"
+    mv "$ff" "$PROCESSED_FH/$fname"
+    continue
+  fi
+  FH_TASK=$($(dirname "$0")/route-incident.sh "$ff" "watchdog-external" "$fid" 2>>"$LOG" || true)
+  if [ -z "$FH_TASK" ]; then
+    log "from-hermes: routing FAILED for $fname — leaving in place for retry next run"
+    continue
+  fi
+  log "from-hermes: incident routed: $fname -> $FH_TASK"
+  mv "$ff" "$PROCESSED_FH/$fname"
+done
 
 # ── Kanban event tail ──
 # Poll task_events in kanban.db for new lifecycle events since last watermark.
