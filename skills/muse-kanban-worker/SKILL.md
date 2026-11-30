@@ -58,6 +58,18 @@ HERMES_HOME=/home/ubuntu/.hermes hermes kanban complete <id> \
   --metadata '{"files_changed": ["a.py"], "tests_run": 12}'
 ```
 
+## Close-Out Is Part of the Work (HARD RULE, Oct 21, 2026)
+
+A run is **not finished** until `kanban_complete` or `kanban_block` has
+actually been called for the task — writing the deliverable and exiting
+cleanly without the call counts as a failed run. Measured Oct 19–21:
+13 runs exited rc=0 without calling either (12 of them muse-profile
+review runs), leaving tasks in false-open states that humans then had to
+reconcile by hand. Every muse/muse task brief ends with the explicit
+close-out step, and the worker confirms the call's output before ending
+its turn. If the complete/block call itself errors, retry it once, then
+post a comment with the error text — never exit silently.
+
 ## Blocking a Task
 
 ```bash
