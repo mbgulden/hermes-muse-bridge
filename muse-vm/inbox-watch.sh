@@ -457,6 +457,35 @@ for brief in "${BRIEF_FILES[@]}"; do
     continue
   fi
 
+  # Claim-aware guard (Fix 2, t_f25bc73f): the failure ladder below must
+  # never fire on a live run. A brief older than the current run's
+  # started_at is stale evidence about a previous claim, not the live
+  # one — and a fresh heartbeat proves the worker is alive right now.
+  # Skip (drop the stale brief, count no failure) when the heartbeat is
+  # fresh (<180s) or when the claim is unexpired and the brief predates
+  # the current run. A silent run whose brief belongs to its own claim
+  # still fails below — this guard blinds the watcher to live runs only.
+  brief_mtime=$(stat -c %Y "$brief" 2>/dev/null || echo 0)
+  CLAIM_GUARD=$($MWH "python3 -c \"
+import sqlite3, time
+db = sqlite3.connect('$KANBAN_DB')
+r = db.execute('SELECT claim_expires, last_heartbeat_at, current_run_id FROM tasks WHERE id = ?', ('$tid',)).fetchone()
+if not r or not r[2]:
+    print('PROCEED')
+else:
+    started = db.execute('SELECT started_at FROM task_runs WHERE id = ?', (r[2],)).fetchone()
+    now = int(time.time())
+    hb_fresh = r[1] is not None and now - r[1] < 180
+    claim_live = r[0] is not None and r[0] > now
+    brief_stale = started is not None and started[0] is not None and $brief_mtime < started[0]
+    print('SKIP' if (hb_fresh or (claim_live and brief_stale)) else 'PROCEED')
+\"" 2>/dev/null | grep -v "Warning:" | tail -1)
+  if [ "$CLAIM_GUARD" = "SKIP" ]; then
+    log "kanban-worker: $tid has a live claim (fresh heartbeat or unexpired claim with a stale brief) — dropping stale brief, no failure counted"
+    rm -f "$brief"
+    continue
+  fi
+
   log "kanban-worker: task $tid has no .done after ${brief_age}s — treating as failed"
   $MWH "python3 << 'PYEOF'
 import sqlite3
