@@ -56,11 +56,37 @@ for p in sorted(glob.glob(os.path.join(work, "muse-task-*.md")) + glob.glob(os.p
     if not os.path.exists(p[:-3] + ".done"):
         briefs_now.append(os.path.basename(p))
 
+# Known flag names only (t_23b81a5c): the scan used to treat EVERY file in
+# ~/workspace/.flags/ as a flag, and lane-pass scratch scripts in that
+# directory fired wakes on every poll (41 junk-only wakes in the Dec 2
+# 00:21 UTC -> Dec 3 21:56 UTC log window; 657 junk names vs 7 known).
+# Writers: the listener (kanban-review/verify/triage/stocking-needed,
+# muse-lane-needed, kanban-db-corrupt), bench-watch-flag.sh
+# (kanban-stocking-bench-needed), okf-sync-timer.sh (okf-sync-warning),
+# work-guard-timer.sh (work-guard-failed, work-guard-restarted). The
+# kanban-*-needed glob covers future listener flags of the same shape;
+# no junk name in the window matched it. Unknown files are ignored.
+ALLOWED_FLAGS = frozenset({
+    "muse-lane-needed",
+    "kanban-db-corrupt",
+    "okf-sync-warning",
+    "work-guard-failed",
+    "work-guard-restarted",
+})
+
+
+def _is_known_flag(name):
+    return name in ALLOWED_FLAGS or (
+        name.startswith("kanban-") and name.endswith("-needed"))
+
+
 flags_now = {}
 if os.path.isdir(flags_dir):
     for p in sorted(glob.glob(os.path.join(flags_dir, "*"))):
         if os.path.isfile(p):
-            flags_now[os.path.basename(p)] = int(os.path.getmtime(p))
+            name = os.path.basename(p)
+            if _is_known_flag(name):
+                flags_now[name] = int(os.path.getmtime(p))
 
 log_size = os.path.getsize(watch_log) if os.path.exists(watch_log) else 0
 
