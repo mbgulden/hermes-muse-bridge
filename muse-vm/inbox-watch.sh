@@ -7,7 +7,12 @@
 #   2. Checks <hermes_home>/<prefix>-inbox/requests/ on the box for agent requests
 #   3. Polls kanban.db task_events as fallback (catches tunnel misses)
 #   4. Claims tasks assigned to the configured assignees and prepares them
-#      for subagents; tasks in 'review' status are briefed WITHOUT claiming
+#      for subagents; tasks in 'review' status are briefed WITHOUT claiming.
+#      Muse-assigned tasks are likewise briefed WITHOUT claiming (t_872f5cd0):
+#      no box worker follows a bridge claim for muse, so claiming only
+#      creates a dead run row that expires unworked. The board keeps
+#      showing the task honestly as ready; the lane driver claims it
+#      via the CLI when it starts work.
 #
 # This is the polling design (2026-10-19): the box cannot SSH to the Muse
 # VM (no sshd available), so the VM polls the box instead.
@@ -531,7 +536,7 @@ done
 # ── The agent as kanban worker ──
 # Claim tasks assigned to the configured assignees and prepare them for subagent execution.
 # The cron worker (not this script) spawns subagents to do the actual work.
-# This section: find → claim → write brief. Max 5 claims per run.
+# This section: find → claim → write brief (muse tasks: brief only, never claim). Max 5 claims per run.
 # Tasks are claimed in priority order (urgent first).
 
 WORKER_TASKS_JSON=$($MWH "python3 -c \"
@@ -539,7 +544,7 @@ import sqlite3, json
 db = sqlite3.connect('$KANBAN_DB')
 db.row_factory = sqlite3.Row
 rows = []
-for r in db.execute(\\\"SELECT id, title, body, status, priority FROM tasks WHERE assignee IN ($ASSIGNEE_SQL) AND status IN ('todo', 'ready', 'review') AND NOT EXISTS (SELECT 1 FROM task_links tl JOIN tasks p ON p.id = tl.parent_id WHERE tl.child_id = tasks.id AND p.status != 'done') ORDER BY priority DESC, created_at ASC LIMIT 5\\\"):
+for r in db.execute(\\\"SELECT id, title, body, status, priority, assignee FROM tasks WHERE assignee IN ($ASSIGNEE_SQL) AND status IN ('todo', 'ready', 'review') AND NOT EXISTS (SELECT 1 FROM task_links tl JOIN tasks p ON p.id = tl.parent_id WHERE tl.child_id = tasks.id AND p.status != 'done') ORDER BY priority DESC, created_at ASC LIMIT 5\\\"):
     rows.append(dict(r))
 print(json.dumps(rows))
 \"" 2>/dev/null | grep -v "Warning:" | tail -1)
@@ -554,7 +559,7 @@ with open('$LOCAL_WORK/worker-tasks.json') as f:
     tasks = json.load(f)
 print(len(tasks))
 ")
-  log "kanban-worker: $CLAIMED_COUNT task(s) assigned to $ASSIGNEES, claiming..."
+  log "kanban-worker: $CLAIMED_COUNT task(s) assigned to $ASSIGNEES, claiming/briefing..."
 
   # Claim each task via the Hermes CLI and write a brief
   python3 << 'PYEOF' >> "$LOG" 2>&1
@@ -603,6 +608,33 @@ for t in tasks:
             bf.write("4. Either way, add a comment with your key findings:\n")
             bf.write(f"   `HERMES_HOME={BOX_HOME} hermes kanban comment {tid} \"<comment>\"`\n")
         print(f"kanban-worker: review brief written for {tid} — {title}")
+        continue
+    if t.get("assignee") == "muse":
+        # Dead-claim fix (t_872f5cd0): muse has no box worker and no spawn
+        # follows a bridge claim — claiming only creates a run row with
+        # worker_pid NULL that expires unworked (1,681 reclaimed muse runs
+        # at last count, 2026-12-04 — the Nov 18 body figure of 671 is stale).
+        # Brief WITHOUT claiming, like review tasks; the board keeps showing
+        # the task honestly as ready, and the lane driver claims it via the
+        # CLI when it starts work. Fleet assignees are unaffected: this
+        # branch tests the task's own assignee value.
+        brief_path = os.path.join(WORK_DIR, f"{TASK_PREFIX}{tid}.md")
+        with open(brief_path, "w") as bf:
+            bf.write(f"# Kanban Task: {tid}\n\n")
+            bf.write(f"**Title:** {title}\n\n")
+            bf.write(f"**Status:** ready (assigned to {NAME_PREFIX} — briefed, NOT claimed; do NOT claim via the bridge loop)\n\n")
+            bf.write(f"**Priority:** {t.get('priority', 'normal')}\n\n")
+            bf.write(f"## Body\n\n{t.get('body', '(no body)')}\n\n")
+            bf.write("## Instructions\n\n")
+            bf.write("1. Do the work described above.\n")
+            bf.write("2. When done, update the kanban task:\n")
+            bf.write(f"   `HERMES_HOME={BOX_HOME} hermes kanban complete {tid} --result \"<summary>\"`\n")
+            bf.write("3. If blocked, mark it blocked:\n")
+            bf.write(f"   `HERMES_HOME={BOX_HOME} hermes kanban block {tid}`\n")
+            bf.write("   and explain why in your report.\n")
+            bf.write("4. Add a comment with key findings:\n")
+            bf.write(f"   `HERMES_HOME={BOX_HOME} hermes kanban comment {tid} \"<comment>\"`\n")
+        print(f"kanban-worker: muse brief written (no claim) for {tid} — {title}")
         continue
     # Claim via CLI (atomic, writes proper events)
     result = subprocess.run(
