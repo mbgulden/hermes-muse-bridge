@@ -30,7 +30,8 @@
 #   BRIDGE_ASSIGNEE    — comma-separated kanban assignees to claim, no
 #                        spaces (default: muse)
 #   BRIDGE_RELEASE_COOLDOWN — seconds a driver-released task stays out of
-#                        the claim queue after its last 'reclaimed' run
+#                        the claim queue after its last 'reclaimed' or
+#                        'crashed' run (t_8afb8c63)
 #                        (default: 300)
 #   BRIDGE_LEGACY_PREFIX — the pre-standard naming whose briefs are still
 #                        honored until they complete (default: jimmy;
@@ -71,8 +72,10 @@ export BOX_HOME NAME_PREFIX ASSIGNEES
 # driver-released task on the very next pass (77.8% of releases were
 # re-claimed within 120s, 69.6% within 30s — see
 # /home/ubuntu/work/bridge-claim-churn/measurement-2026-11-23.md). A task
-# released by the lane driver (last run outcome='reclaimed') is skipped by
-# the candidate query for this many seconds.
+# released by the lane driver (last run outcome='reclaimed' or 'crashed'
+# -- the reaper closes claim-reset orphans as 'crashed', t_66d43e38, 21
+# occurrences Dec 7) is skipped by the candidate query for this many
+# seconds. The cooldown only delays re-claim; it never bans the task.
 RELEASE_COOLDOWN="${BRIDGE_RELEASE_COOLDOWN:-300}"
 export RELEASE_COOLDOWN
 
@@ -556,7 +559,7 @@ import sqlite3, json
 db = sqlite3.connect('$KANBAN_DB')
 db.row_factory = sqlite3.Row
 rows = []
-for r in db.execute(\\\"SELECT id, title, body, status, priority, assignee FROM tasks WHERE assignee IN ($ASSIGNEE_SQL) AND status IN ('todo', 'ready', 'review') AND NOT EXISTS (SELECT 1 FROM task_links tl JOIN tasks p ON p.id = tl.parent_id WHERE tl.child_id = tasks.id AND p.status != 'done') AND NOT EXISTS (SELECT 1 FROM task_runs tr WHERE tr.task_id = tasks.id AND tr.outcome = 'reclaimed' AND tr.ended_at IS NOT NULL AND tr.ended_at > strftime('%s','now') - $RELEASE_COOLDOWN ORDER BY tr.id DESC LIMIT 1) ORDER BY priority DESC, created_at ASC LIMIT 5\\\"):
+for r in db.execute(\\\"SELECT id, title, body, status, priority, assignee FROM tasks WHERE assignee IN ($ASSIGNEE_SQL) AND status IN ('todo', 'ready', 'review') AND NOT EXISTS (SELECT 1 FROM task_links tl JOIN tasks p ON p.id = tl.parent_id WHERE tl.child_id = tasks.id AND p.status != 'done') AND NOT EXISTS (SELECT 1 FROM task_runs tr WHERE tr.task_id = tasks.id AND tr.outcome IN ('reclaimed', 'crashed') AND tr.ended_at IS NOT NULL AND tr.ended_at > strftime('%s','now') - $RELEASE_COOLDOWN ORDER BY tr.id DESC LIMIT 1) ORDER BY priority DESC, created_at ASC LIMIT 5\\\"):
     rows.append(dict(r))
 print(json.dumps(rows))
 \"" 2>/dev/null | grep -v "Warning:" | tail -1)
