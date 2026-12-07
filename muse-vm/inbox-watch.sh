@@ -559,7 +559,7 @@ import sqlite3, json
 db = sqlite3.connect('$KANBAN_DB')
 db.row_factory = sqlite3.Row
 rows = []
-for r in db.execute(\\\"SELECT id, title, body, status, priority, assignee FROM tasks WHERE assignee IN ($ASSIGNEE_SQL) AND status IN ('todo', 'ready', 'review') AND NOT EXISTS (SELECT 1 FROM task_links tl JOIN tasks p ON p.id = tl.parent_id WHERE tl.child_id = tasks.id AND p.status != 'done') AND NOT EXISTS (SELECT 1 FROM task_runs tr WHERE tr.task_id = tasks.id AND tr.outcome IN ('reclaimed', 'crashed') AND tr.ended_at IS NOT NULL AND tr.ended_at > strftime('%s','now') - $RELEASE_COOLDOWN ORDER BY tr.id DESC LIMIT 1) ORDER BY priority DESC, created_at ASC LIMIT 5\\\"):
+for r in db.execute(\\\"SELECT id, title, body, status, priority, assignee FROM tasks WHERE assignee IN ($ASSIGNEE_SQL) AND status IN ('todo', 'ready', 'review') AND NOT EXISTS (SELECT 1 FROM task_links tl JOIN tasks p ON p.id = tl.parent_id WHERE tl.child_id = tasks.id AND p.status != 'done') AND NOT EXISTS (SELECT 1 FROM task_runs tr WHERE tr.task_id = tasks.id AND tr.outcome IN ('reclaimed', 'crashed', 'timed_out') AND tr.ended_at IS NOT NULL AND tr.ended_at > strftime('%s','now') - $RELEASE_COOLDOWN ORDER BY tr.id DESC LIMIT 1) ORDER BY priority DESC, created_at ASC LIMIT 5\\\"):
     rows.append(dict(r))
 print(json.dumps(rows))
 \"" 2>/dev/null | grep -v "Warning:" | tail -1)
