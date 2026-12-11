@@ -357,3 +357,164 @@ def test_extract_is_json_serializable_and_markdown_renders():
     assert "First-run value success" in text
     assert "unclassified" in text
     assert "Verdict coverage" in text
+
+
+# --- shape-9 tag + stratification (D-2026-12-11-01) ---------------------------
+
+from fleetops.scorecard.scorecard import is_shape9_task
+
+
+def test_shape9_tag_matches_board_title_forms():
+    positives = [
+        "ops- QLoRA round 2 shape 9 variant APK: split-first migration of "
+        "the courier fixture, planerite-note framing",
+        "ops- QLoRA round 2 shape 9 variant AOP (Fred shape v1): split-first "
+        "migration of the courier fixture, crandallite-note framing",
+        "ops- Finish shape9 AFD migration: apply queue+retry sites and prove green",
+        "ops- Finalize shape9-ahi records only: report/migration COMPLETE",
+        "ops- Repair the XD shape-9 record: chain-plan + census format",
+        "ops- QLoRA round 2 shape 9 variant SG: repair write-history.json so "
+        "the shape-9 verifier passes",
+        "ops- Re-author t_677dd017 (shape-9 DJ distilled successor)",
+        "Jimmy-direct: ops- QLoRA round 2 shape 9 variant AIB: finish "
+        "emerald-note migration in existing shape9-aib copy",
+    ]
+    for title in positives:
+        assert is_shape9_task({"title": title}), title
+
+
+def test_shape9_tag_ignores_subject_matter_and_organic_titles():
+    negatives = [
+        "ops- QLoRA round 2: shape-9 fixture + trace-verify-shape9.py, "
+        "both-ways-proven, first batch spec'd",
+        "ops- Document trace-verify-shape9.py as an OKF-style page "
+        "(trace-farming shape 7)",
+        "ops- Trace-farming shape 2 (F1): extract the table with write history",
+        "content/ao-233: kayak rentals FAQ section",
+        "ops- shape 7 variant AB: something else entirely",
+        "",
+    ]
+    for title in negatives:
+        assert not is_shape9_task({"title": title}), title
+    assert not is_shape9_task({})
+    assert not is_shape9_task({"title": None})
+
+
+def stratified_snapshot():
+    s9 = "ops- QLoRA round 2 shape 9 variant {}: split-first migration"
+    tasks = [
+        task("s9_fred", assignee="fred", title=s9.format("AA"), completed_at=NOW - 1000),
+        task("s9_kai", assignee="kai", status="blocked", title=s9.format("AB")),
+        task("org_fred", assignee="fred", status="blocked",
+             title="ops- fix the dispatcher retry"),
+        task("org_kai", assignee="kai", title="ops- page wiring", completed_at=NOW - 1000),
+        task("org_old", assignee="ned", title="ops- old organic work",
+             completed_at=NOW - 699000),
+        task("s9_second", assignee="george", status="blocked", title=s9.format("AC")),
+    ]
+    runs = [
+        run("s9_fred", profile="fred", rid=1, started_at=NOW - 2000, ended_at=NOW - 1000),
+        run("s9_kai", outcome="timed_out", rid=2, started_at=NOW - 4600,
+            ended_at=NOW - 1000, metadata=md(error="run exceeded its cap")),
+        run("org_fred", outcome="timed_out", profile="fred", rid=3,
+            started_at=NOW - 2800, ended_at=NOW - 1000,
+            metadata=md(error="run exceeded its cap")),
+        run("org_kai", rid=4, started_at=NOW - 2000, ended_at=NOW - 1000),
+        run("org_old", profile="ned", rid=5, started_at=NOW - 700000,
+            ended_at=NOW - 699000),
+        run("s9_second", profile="george", rid=6, started_at=NOW - 8000,
+            ended_at=NOW - 7000),
+        run("s9_second", outcome="timed_out", profile="george", rid=7,
+            started_at=NOW - 4600, ended_at=NOW - 1000,
+            metadata=md(error="run exceeded its cap")),
+    ]
+    return {"tasks": tasks, "runs": runs, "comments": []}
+
+
+def test_run_outcome_first_run_success_stratified():
+    extract = build(stratified_snapshot())
+    window = extract["run_outcome_first_run_success"]["window"]
+    # first runs ended in window: 5, completed s9_fred/org_kai/s9_second
+    assert window["first_runs"] == 5
+    assert window["completed"] == 3
+    assert window["rate"] == 60.0
+    by_workload = window["stratified"]["by_workload"]
+    assert by_workload["organic"] == {"first_runs": 2, "completed": 1, "rate": 50.0}
+    assert by_workload["shape9"] == {"first_runs": 3, "completed": 2, "rate": 66.7}
+    by_profile = window["stratified"]["by_profile"]
+    assert by_profile["fred"] == {"first_runs": 2, "completed": 1, "rate": 50.0}
+    assert by_profile["non_fred"] == {"first_runs": 3, "completed": 2, "rate": 66.7}
+    assert window["profiles"]["fred"]["rate"] == 50.0
+    assert window["profiles"]["kai"] == {"first_runs": 2, "completed": 1, "rate": 50.0}
+    assert window["profiles"]["george"]["rate"] == 100.0
+    # strata partition the headline
+    for axis in ("by_workload", "by_profile"):
+        strata = window["stratified"][axis].values()
+        assert sum(s["first_runs"] for s in strata) == window["first_runs"]
+        assert sum(s["completed"] for s in strata) == window["completed"]
+    all_time = extract["run_outcome_first_run_success"]["all_time"]
+    assert all_time["first_runs"] == 6  # + org_old, ended before the window
+    assert all_time["completed"] == 4
+    assert all_time["rate"] == 66.7
+    assert all_time["profiles"]["ned"]["rate"] == 100.0
+
+
+def test_failure_split_stratified_partitions_headline():
+    extract = build(stratified_snapshot())
+    window = extract["failure_causes"]["window"]
+    assert window["first_runs"]["total_failed"] == 2
+    first = window["first_runs_stratified"]
+    assert first["by_workload"]["organic"]["total_failed"] == 1
+    assert first["by_workload"]["shape9"]["total_failed"] == 1
+    assert first["by_profile"]["fred"]["total_failed"] == 1
+    assert first["by_profile"]["non_fred"]["total_failed"] == 1
+    assert first["by_workload"]["shape9"]["counts"][TASK_SHAPE] == 1
+    # all-runs adds s9_second's timed-out second run
+    assert window["all_runs"]["total_failed"] == 3
+    all_strat = window["all_runs_stratified"]
+    assert all_strat["by_workload"]["organic"]["total_failed"] == 1
+    assert all_strat["by_workload"]["shape9"]["total_failed"] == 2
+    assert all_strat["by_profile"]["fred"]["total_failed"] == 1
+    assert all_strat["by_profile"]["non_fred"]["total_failed"] == 2
+    for scope in ("all_time", "window"):
+        for kind in ("first_runs", "all_runs"):
+            headline = extract["failure_causes"][scope][kind]
+            stratified = extract["failure_causes"][scope][f"{kind}_stratified"]
+            for axis in ("by_workload", "by_profile"):
+                strata = stratified[axis].values()
+                assert sum(s["total_failed"] for s in strata) == headline["total_failed"]
+                for cls in headline["counts"]:
+                    assert sum(s["counts"][cls] for s in strata) == headline["counts"][cls]
+
+
+def test_timed_out_stratified_partitions_headline():
+    extract = build(stratified_snapshot())
+    window = extract["timed_out"]["window"]
+    # finished started in window: 12000s total, 9000s timed out
+    assert window["finished_runs"] == 6
+    assert window["share_pct"] == 75.0
+    by_workload = window["stratified"]["by_workload"]
+    assert by_workload["organic"]["finished_runs"] == 2
+    assert by_workload["organic"]["share_pct"] == 64.3   # 1800/2800
+    assert by_workload["shape9"]["finished_runs"] == 4
+    assert by_workload["shape9"]["share_pct"] == 78.3    # 7200/9200
+    by_profile = window["stratified"]["by_profile"]
+    assert by_profile["fred"]["share_pct"] == 64.3
+    assert by_profile["non_fred"]["share_pct"] == 78.3
+    for axis in ("by_workload", "by_profile"):
+        strata = window["stratified"][axis].values()
+        assert sum(s["finished_runs"] for s in strata) == window["finished_runs"]
+
+
+def test_stratified_sections_on_empty_board_and_markdown():
+    extract = build({"tasks": [], "runs": [], "comments": []})
+    outcome = extract["run_outcome_first_run_success"]["window"]
+    assert outcome["first_runs"] == 0 and outcome["rate"] is None
+    assert outcome["stratified"]["by_workload"]["shape9"]["rate"] is None
+    assert extract["timed_out"]["window"]["stratified"]["by_profile"]["fred"][
+        "share_pct"] is None
+    text = render_markdown(build(stratified_snapshot()))
+    assert "Run-outcome first-run success" in text
+    assert "shape-9: 66.7% (2/3)" in text
+    assert "organic: 50.0% (1/2)" in text
+    assert "Failed first runs (window), stratified" in text
