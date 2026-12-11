@@ -23,12 +23,18 @@ packaged definitions and the running definitions are the same code.
    (infrastructure / task shape / task execution / external
    dependency / unclassified), unclassified as its own slice, never
    redistributed, plus the task-caused share.
-3. **Timed-out hours + completions**: the timed-out hours share over
+3. **Run-outcome first-run success**: of tasks whose first run ended
+   in the window, the share whose first run outcome was completed.
+   Population is by run profile (orchestrator folds into fred), so a
+   task counts where its first run ran; the all-time figure beside
+   it counts every first run ended by `now`. This is the run-level
+   read beside section 1's verdict-backed value read.
+4. **Timed-out hours + completions**: the timed-out hours share over
    finished runs in the window (timed-out run hours / all finished
    run hours), the all-time figure beside it, and weekly completions
    (tasks reaching done in the window; completed-outcome runs beside
    them).
-4. **Estimate calibration**: per task class, the median estimate
+5. **Estimate calibration**: per task class, the median estimate
    overrun — actual run minutes summed over the task's finished runs,
    over the body's `Human-equivalent estimate: ~N min` — over done
    tasks carrying an estimate, with n per class, plus the overall
@@ -39,7 +45,7 @@ packaged definitions and the running definitions are the same code.
    (research/survey/scan/investigate wording), build (`port-`,
    `skillforge-`, `build-`, `fix-` family prefix, or
    build/implement/deploy/install wording); else other.
-5. **Token accounting**: recorded input/output totals from run
+6. **Token accounting**: recorded input/output totals from run
    metadata; runs without token metadata are estimated from the
    recorded population's per-profile median total tokens (computed
    over recorded completed runs, all-time), split in/out by the
@@ -52,7 +58,7 @@ packaged definitions and the running definitions are the same code.
    reported only where the caller supplies a running-cost figure
    (`electricity_usd` for the window, `electricity_usd_all_time`);
    otherwise it is null, never invented.
-6. **Slot saturation**: running runs now against the concurrency cap
+7. **Slot saturation**: running runs now against the concurrency cap
    (passed in as data; with no cap configured the flags are null and
    saturation is never claimed). Sustained saturation is defined as:
    over the trailing 24 hours, the board sat at the cap for at least
@@ -61,7 +67,21 @@ packaged definitions and the running definitions are the same code.
    (`saturation_window_hours` / `saturation_share`), so a deployment
    can move them without a code change.
 
-Sections 1–3 and 5 are reported for the weekly window and all-time;
+Sections 2, 3, and 4 are also reported **stratified**, beside the
+headline, never replacing it: organic vs shape-9 trace-farming and
+fred vs non-fred, with per-profile detail on section 3. Shape-9 is
+a synthetic workload (manufactured migration variants farmed for
+training traces); its tasks are tagged by title marker
+(`is_shape9_task`: "shape 9 variant <CODE>", successor titles
+"shape9 <CODE>" / "shape-9 <CODE>" / "shape9-<code>", repair titles
+"shape-9 record" / "shape-9 verifier" — forms verified against
+live board titles Dec 11, 2026; subject-matter mentions of shape-9
+do not match). Strata partition each headline exactly: failure
+first-runs stratify by task tag and first-run profile, all-runs by
+task tag and run profile, timed-out hours by task tag and run
+profile, run-outcome by task tag and first-run profile.
+
+Sections 1–4 and 6 are reported for the weekly window and all-time;
 estimate calibration is all-time (it calibrates authoring factors,
 which are read across windows); saturation is a current-state read
 over its trailing window.
