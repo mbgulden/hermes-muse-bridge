@@ -14,17 +14,28 @@ computes six sections:
    for failed first runs and for all failed runs: counts and share
    per class, unclassified as its own slice, never redistributed,
    plus the task-caused share.
-3. Timed-out hours share over finished runs, and weekly completions.
-4. Estimate calibration: the median estimate overrun (actual run
+3. Run-outcome first-run success: of tasks whose first run ended in
+   the window (population by run profile, orchestrator folding into
+   fred), the share whose first run outcome was completed. This is
+   the run-level read beside section 1's verdict-backed value read.
+4. Timed-out hours share over finished runs, and weekly completions.
+5. Estimate calibration: the median estimate overrun (actual run
    minutes over the body's human-equivalent estimate) per task
    class -- build / drafts / research / other -- with n per class.
-5. Token accounting: recorded and estimated tokens always separate,
+6. Token accounting: recorded and estimated tokens always separate,
    never blended; replacement cost in dollars from a rate table the
    caller passes in as data; net value only where the caller
    supplies a running-cost figure.
-6. Slot saturation: running runs against the concurrency cap
+7. Slot saturation: running runs against the concurrency cap
    (passed in as data), with a sustained-saturation flag under the
    documented definition in SATURATION_DEFINITION.
+
+Sections 2, 3, and 4 are also reported stratified, beside the
+headline, never replacing it: organic vs shape-9 trace-farming
+(synthetic workload, tagged by title marker -- see is_shape9_task)
+and fred vs non-fred. A headline that mixes a synthetic workload
+with organic work, or one high-volume profile with the rest, cannot
+be read on its own; the strata partition the headline exactly.
 
 The scorecard holds no private copy of the classifier's rules: cause
 classes, failed-run determination, and verdict parsing all come from
@@ -80,6 +91,39 @@ SATURATION_DEFINITION = (
 )
 
 TASK_CLASSES = ("build", "drafts", "research", "other")
+
+# Shape-9 trace-farming is a synthetic workload: manufactured
+# migration variants farmed for training traces, not organic fleet
+# work. Its tasks carry the marker in the title. Forms verified
+# against live board titles Dec 11, 2026 (1,846 of 5,568 tasks):
+# "shape 9 variant <CODE>" (the bulk), successor titles
+# "shape9 <CODE>" / "shape-9 <CODE>" / "shape9-<code>", and repair
+# titles "shape-9 record" / "shape-9 verifier". Subject-matter
+# mentions ("shape-9 fixture + trace-verify-shape9.py, first batch
+# spec'd", "Document trace-verify-shape9.py") do not match: the
+# code after the marker must be an uppercase variant code, and a
+# bare "shape-9" noun phrase is not a variant task.
+_SHAPE9_TITLE_RE = re.compile(
+    r"(?i:shape 9 variant|shape9-[a-z]|shape-9 (?:record|verifier))"
+    r"|(?i:shape)[ -]?9[ -][A-Z]{2,}\b"
+)
+
+WORKLOAD_STRATA = ("organic", "shape9")
+PROFILE_STRATA = ("fred", "non_fred")
+
+
+def is_shape9_task(task: Mapping[str, Any]) -> bool:
+    """True when the task title carries the shape-9 trace-farming
+    marker (synthetic workload; see _SHAPE9_TITLE_RE)."""
+    return bool(_SHAPE9_TITLE_RE.search(str(task.get("title") or "")))
+
+
+def _workload_stratum(task: Mapping[str, Any]) -> str:
+    return "shape9" if is_shape9_task(task) else "organic"
+
+
+def _profile_stratum(profile: Optional[str]) -> str:
+    return "fred" if _fold_profile(profile) == "fred" else "non_fred"
 
 _ESTIMATE_RE = re.compile(
     r"Human-equivalent estimate:\s*~?\s*(\d+(?:\.\d+)?)\s*(?:min|minutes)",
@@ -222,6 +266,160 @@ def _timeout_block(runs: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
         "total_hours": round(total_h, 2),
         "timed_out_hours": round(timed_out_h, 2),
         "share_pct": _pct(timed_out_h, total_h),
+    }
+
+
+def _timeout_stratified(
+    runs: Sequence[Mapping[str, Any]],
+    task_by_id: Mapping[Any, Mapping[str, Any]],
+) -> Dict[str, Any]:
+    """Timed-out blocks partitioned by workload tag (of the run's
+    task) and by run profile. Strata sum to the headline block."""
+    by_workload: Dict[str, List[Mapping[str, Any]]] = {k: [] for k in WORKLOAD_STRATA}
+    by_profile: Dict[str, List[Mapping[str, Any]]] = {k: [] for k in PROFILE_STRATA}
+    for run in runs:
+        task = task_by_id.get(run.get("task_id")) or {}
+        by_workload[_workload_stratum(task)].append(run)
+        by_profile[_profile_stratum(run.get("profile"))].append(run)
+    return {
+        "by_workload": {k: _timeout_block(v) for k, v in by_workload.items()},
+        "by_profile": {k: _timeout_block(v) for k, v in by_profile.items()},
+    }
+
+
+def _outcome_counts(pairs: Sequence[tuple]) -> Dict[str, Any]:
+    """Completed share over (task, first_run) pairs."""
+    completed = sum(1 for _, r in pairs if r.get("outcome") == "completed")
+    return {
+        "first_runs": len(pairs),
+        "completed": completed,
+        "rate": _pct(completed, len(pairs)),
+    }
+
+
+def _run_outcome_block(pairs: Sequence[tuple]) -> Dict[str, Any]:
+    """Run-outcome first-run success over (task, first_run) pairs,
+    headline plus workload/profile strata and per-profile detail.
+    Strata partition the headline exactly."""
+    by_workload: Dict[str, List[tuple]] = {k: [] for k in WORKLOAD_STRATA}
+    by_profile: Dict[str, List[tuple]] = {k: [] for k in PROFILE_STRATA}
+    detail: Dict[str, List[tuple]] = {}
+    for task, run in pairs:
+        by_workload[_workload_stratum(task)].append((task, run))
+        by_profile[_profile_stratum(run.get("profile"))].append((task, run))
+        detail.setdefault(_fold_profile(run.get("profile")) or "unknown", []).append(
+            (task, run)
+        )
+    block = _outcome_counts(pairs)
+    block["stratified"] = {
+        "by_workload": {k: _outcome_counts(v) for k, v in by_workload.items()},
+        "by_profile": {k: _outcome_counts(v) for k, v in by_profile.items()},
+    }
+    block["profiles"] = {k: _outcome_counts(detail[k]) for k in sorted(detail)}
+    return block
+
+
+def _first_run_pairs(
+    tasks_all: Sequence[Mapping[str, Any]],
+    runs_all: Sequence[Mapping[str, Any]],
+    profile_set: Optional[Set[str]],
+    lo: Optional[float],
+    hi: float,
+) -> List[tuple]:
+    """(task, first_run) pairs whose first run ENDED in [lo, hi]
+    (lo None = all-time up to hi), population by run profile.
+    First run is over the task's full history, ordered by
+    (started_at, id). A run whose task row is missing still counts,
+    tagged organic (no title to read)."""
+    task_by_id = {t.get("id"): t for t in tasks_all}
+    runs_by_task: Dict[Any, List[Mapping[str, Any]]] = {}
+    for r in runs_all:
+        runs_by_task.setdefault(r.get("task_id"), []).append(r)
+    pairs = []
+    for task_id, task_runs in runs_by_task.items():
+        first = _sorted_runs(task_runs)[0]
+        if profile_set is not None and _fold_profile(first.get("profile")) not in profile_set:
+            continue
+        ended = first.get("ended_at")
+        if not ended or ended > hi or (lo is not None and ended < lo):
+            continue
+        pairs.append((task_by_id.get(task_id) or {"id": task_id}, first))
+    return pairs
+
+
+def _failure_stratified_first(
+    tasks: Sequence[Mapping[str, Any]],
+    runs: Sequence[Mapping[str, Any]],
+    comments: Sequence[Mapping[str, Any]],
+    runs_by_task: Mapping[Any, List[Mapping[str, Any]]],
+    reviewers: Set[str],
+) -> Dict[str, Any]:
+    """Failed-first-run split partitioned by workload tag and by
+    first-run profile. Each stratum is classify_failures over the
+    task subset, so strata sum to the headline first_runs split."""
+    def split(subset: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
+        return _with_shares(
+            classify_failures(subset, runs, comments, profiles=None, reviewers=reviewers)[
+                "first_runs"
+            ]
+        )
+
+    def first_profile(task: Mapping[str, Any]) -> Optional[str]:
+        ordered = _sorted_runs(runs_by_task.get(task.get("id"), []))
+        return ordered[0].get("profile") if ordered else None
+
+    return {
+        "by_workload": {
+            k: split([t for t in tasks if _workload_stratum(t) == k])
+            for k in WORKLOAD_STRATA
+        },
+        "by_profile": {
+            k: split([t for t in tasks if _profile_stratum(first_profile(t)) == k])
+            for k in PROFILE_STRATA
+        },
+    }
+
+
+def _failure_stratified_all(
+    runs: Sequence[Mapping[str, Any]],
+    task_by_id: Mapping[Any, Mapping[str, Any]],
+    runs_by_task: Mapping[Any, List[Mapping[str, Any]]],
+    comments_by_task: Mapping[Any, List[Mapping[str, Any]]],
+    reviewers: Set[str],
+) -> Dict[str, Any]:
+    """All-failed-runs split partitioned by workload tag (of the
+    run's task) and by run profile, classifying each run with its
+    task's full context exactly as the headline window loop does."""
+    buckets: Dict[str, Dict[str, Dict[str, int]]] = {
+        "by_workload": {k: {cls: 0 for cls in CLASSES} for k in WORKLOAD_STRATA},
+        "by_profile": {k: {cls: 0 for cls in CLASSES} for k in PROFILE_STRATA},
+    }
+    for run in runs:
+        task = task_by_id[run.get("task_id")]
+        cls = classify_run(
+            run,
+            task,
+            runs_by_task.get(run.get("task_id"), []),
+            comments_by_task.get(run.get("task_id"), []),
+            reviewers=reviewers,
+        )
+        if cls is None:
+            continue
+        buckets["by_workload"][_workload_stratum(task)][cls] += 1
+        buckets["by_profile"][_profile_stratum(run.get("profile"))][cls] += 1
+
+    def split(counts: Mapping[str, int]) -> Dict[str, Any]:
+        total = sum(counts.values())
+        return {
+            "total_failed": total,
+            "counts": dict(counts),
+            "shares": {cls: _pct(counts[cls], total) for cls in CLASSES},
+            "task_caused_share": _pct(sum(counts[c] for c in TASK_CAUSED), total),
+        }
+
+    return {
+        axis: {k: split(counts) for k, counts in strata.items()}
+        for axis, strata in buckets.items()
     }
 
 
@@ -500,7 +698,45 @@ def build_scorecard(
         ),
     }
 
-    # 3: timed-out hours + completions.
+    # Stratified failure splits (organic vs shape-9, fred vs
+    # non-fred), partitioning the headline splits above.
+    window_started_runs = [
+        r for r in runs if r.get("started_at") and r["started_at"] >= cut
+    ]
+    failure_stratified = {
+        "all_time": {
+            "first_runs": _failure_stratified_first(
+                tasks, runs, comments, runs_by_task, reviewers
+            ),
+            "all_runs": _failure_stratified_all(
+                runs, task_by_id, runs_by_task, comments_by_task, reviewers
+            ),
+        },
+        "window": {
+            "first_runs": _failure_stratified_first(
+                window_tasks, window_runs_ft, window_comments_ft,
+                runs_by_task, reviewers,
+            ),
+            "all_runs": _failure_stratified_all(
+                window_started_runs, task_by_id, runs_by_task,
+                comments_by_task, reviewers,
+            ),
+        },
+    }
+
+    # 3: run-outcome first-run success. Population is by run
+    # profile over the full snapshot (not the assignee-filtered
+    # population above): a task counts where its first run ran.
+    run_outcome = {
+        "window": _run_outcome_block(
+            _first_run_pairs(tasks_all, runs_all, profile_set, cut, now)
+        ),
+        "all_time": _run_outcome_block(
+            _first_run_pairs(tasks_all, runs_all, profile_set, None, now)
+        ),
+    }
+
+    # 4: timed-out hours + completions.
     window_runs = [r for r in runs if r.get("started_at") and r["started_at"] >= cut]
     completions_window = sum(
         1
@@ -508,7 +744,7 @@ def build_scorecard(
         if t.get("status") == "done" and t.get("completed_at") and t["completed_at"] >= cut
     )
 
-    # 5: tokens (context from the all-time recorded population).
+    # 6: tokens (context from the all-time recorded population).
     medians, overall_median, ratio_in = _token_context(runs)
     tokens_all = _token_block(
         runs, medians, overall_median, ratio_in, rate_table,
@@ -524,6 +760,7 @@ def build_scorecard(
         "window": {"days": window_days, "cut": cut, "now": now},
         "population_profiles": sorted(profile_set) if profile_set is not None else None,
         "first_run_value_success": {"all_time": value_all, "window": value_window},
+        "run_outcome_first_run_success": run_outcome,
         "verdict_coverage": {
             "rate": value_all["verdict_coverage"],
             "verdict_tasks": value_all["verdict_tasks"],
@@ -533,15 +770,25 @@ def build_scorecard(
             "all_time": {
                 "first_runs": _with_shares(failures_all["first_runs"]),
                 "all_runs": _with_shares(failures_all["all_runs"]),
+                "first_runs_stratified": failure_stratified["all_time"]["first_runs"],
+                "all_runs_stratified": failure_stratified["all_time"]["all_runs"],
             },
             "window": {
                 "first_runs": _with_shares(failures_window_first),
                 "all_runs": window_all_split,
+                "first_runs_stratified": failure_stratified["window"]["first_runs"],
+                "all_runs_stratified": failure_stratified["window"]["all_runs"],
             },
         },
         "timed_out": {
-            "window": _timeout_block(window_runs),
-            "all_time": _timeout_block(runs),
+            "window": {
+                **_timeout_block(window_runs),
+                "stratified": _timeout_stratified(window_runs, task_by_id),
+            },
+            "all_time": {
+                **_timeout_block(runs),
+                "stratified": _timeout_stratified(runs, task_by_id),
+            },
         },
         "completions": {
             "window_tasks_done": completions_window,
@@ -581,6 +828,25 @@ def _split_lines(title: str, split: Mapping[str, Any]) -> List[str]:
     lines.append(
         f"- task-caused share: {caused}%" if caused is not None else "- task-caused share: —"
     )
+    return lines
+
+
+def _outcome_line(label: str, block: Mapping[str, Any]) -> str:
+    rate = block["rate"]
+    rate_text = f"{rate}%" if rate is not None else "—"
+    return f"- {label}: {rate_text} ({block['completed']}/{block['first_runs']})"
+
+
+def _stratified_outcome_lines(block: Mapping[str, Any]) -> List[str]:
+    stratified = block.get("stratified") or {}
+    lines = []
+    for axis, labels in (
+        ("by_workload", (("organic", "organic"), ("shape9", "shape-9"))),
+        ("by_profile", (("fred", "fred"), ("non_fred", "non-fred"))),
+    ):
+        for key, label in labels:
+            if key in (stratified.get(axis) or {}):
+                lines.append(_outcome_line(label, stratified[axis][key]))
     return lines
 
 
@@ -624,6 +890,26 @@ def render_markdown(extract: Mapping[str, Any]) -> str:
         f"({extract['verdict_coverage']['verdict_tasks']} of "
         f"{extract['verdict_coverage']['done_tasks']} done tasks)",
         "",
+        "## Run-outcome first-run success",
+        "",
+        *(
+            [
+                _outcome_line(
+                    "Window",
+                    extract["run_outcome_first_run_success"]["window"],
+                ),
+                *_stratified_outcome_lines(
+                    extract["run_outcome_first_run_success"]["window"]
+                ),
+                _outcome_line(
+                    "All-time",
+                    extract["run_outcome_first_run_success"]["all_time"],
+                ),
+            ]
+            if extract.get("run_outcome_first_run_success")
+            else ["- not in this extract"]
+        ),
+        "",
         "## Failure causes (all-time)",
         "",
         *_split_lines("Failed first runs", causes["all_time"]["first_runs"]),
@@ -636,6 +922,34 @@ def render_markdown(extract: Mapping[str, Any]) -> str:
         "",
         *_split_lines("All failed runs", causes["window"]["all_runs"]),
         "",
+        *(
+            [
+                "**Failed first runs (window), stratified**",
+                "",
+                *_split_lines(
+                    "Organic",
+                    causes["window"]["first_runs_stratified"]["by_workload"]["organic"],
+                ),
+                "",
+                *_split_lines(
+                    "Shape-9",
+                    causes["window"]["first_runs_stratified"]["by_workload"]["shape9"],
+                ),
+                "",
+                *_split_lines(
+                    "Fred",
+                    causes["window"]["first_runs_stratified"]["by_profile"]["fred"],
+                ),
+                "",
+                *_split_lines(
+                    "Non-fred",
+                    causes["window"]["first_runs_stratified"]["by_profile"]["non_fred"],
+                ),
+                "",
+            ]
+            if causes["window"].get("first_runs_stratified")
+            else []
+        ),
         "## Timed-out hours (window)",
         "",
         f"- Timed-out hours: {timed_out['timed_out_hours']} of "
@@ -644,6 +958,21 @@ def render_markdown(extract: Mapping[str, Any]) -> str:
         f"- Completions in window: {extract['completions']['window_tasks_done']} tasks done, "
         f"{extract['completions']['window_completed_runs']} completed runs",
         "",
+        *(
+            [
+                f"- Organic: {timed_out['stratified']['by_workload']['organic']['share_pct']}% "
+                f"({timed_out['stratified']['by_workload']['organic']['timed_out_hours']} of "
+                f"{timed_out['stratified']['by_workload']['organic']['total_hours']} hours)",
+                f"- Shape-9: {timed_out['stratified']['by_workload']['shape9']['share_pct']}% "
+                f"({timed_out['stratified']['by_workload']['shape9']['timed_out_hours']} of "
+                f"{timed_out['stratified']['by_workload']['shape9']['total_hours']} hours)",
+                f"- Fred: {timed_out['stratified']['by_profile']['fred']['share_pct']}%; "
+                f"non-fred: {timed_out['stratified']['by_profile']['non_fred']['share_pct']}%",
+                "",
+            ]
+            if timed_out.get("stratified")
+            else []
+        ),
         "## Estimate calibration (median overrun, done tasks with estimates)",
         "",
     ]
