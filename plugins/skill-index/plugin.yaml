@@ -1,0 +1,8 @@
+name: skill-index
+version: 0.1.0
+description: "Level-1 skill index injection (epic E5.1): on the first turn of every run, injects frontmatter name+description for every installed skill via the pre_llm_call hook, so skill invocation does not depend on the brief naming a skill. Additive only — named-skill loading is untouched; no dispatch-cap, claim-loop, or gateway changes. Fail-open, once per run, stdlib only. Config via environment: SKILL_INDEX_ENABLED (0/off disables), SKILL_INDEX_ROOTS (pathsep-separated roots; default $HERMES_HOME/skills), SKILL_INDEX_MAX_SKILLS (0 = all), SKILL_INDEX_MAX_CHARS (default 24000)."
+author: mbgulden
+license: MIT
+requires_hermes: ">=0.20.5"
+provides_hooks:
+  - pre_llm_call
