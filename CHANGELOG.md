@@ -1,5 +1,26 @@
 # Changelog — hermes-muse-bridge
 
+## 1.8.2 (2026-12-12)
+
+Hermes 1.0 compatibility (audit P5, Dec 12 2026). Verified against live
+Hermes v1.0.0: `hermes plugins doctor/capabilities`, board event census,
+`hermes kanban --board default stats`.
+
+- **1.0 event kinds** — listener treats `verification_failed` as a
+  significant (review-waking) kind; new `muse-vm/kanban_compat.py` shim
+  knows the full 1.0 kind set (spawned, owner_admitted, worker_bound,
+  worker_lost, protocol_violation, claim_extended, reaper_reclaimed,
+  respawn_guarded, archived, specified, attached, …) so they classify
+  as known instead of unknown-noise. Unknown kinds still pass through.
+- **Board flag position** — on 1.0 `--board` is a `kanban` group flag
+  BEFORE the subcommand (`hermes kanban --board <slug> create …`);
+  the subcommand position is rejected. `kanban_compat.block_cli_args`
+  and the production default (now 1.0; `HERMES_VERSION=0.17.0` opts
+  back for rollback) reflect this. Tests: `muse-vm/test_kanban_compat.py`.
+- **Dispatch lock** — new `muse-vm/muse-task-dispatch-lock.sh`: atomic
+  per-task mkdir lock so overlapping inbox-watch workers cannot execute
+  the same muse-direct task twice (Dec 12 double-execution incident).
+
 ## 1.8.1 (2026-11-09)
 
 Bridge audit fixes (audit 2026-11-09; Michael's go with the premigration
