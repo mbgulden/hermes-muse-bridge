@@ -176,6 +176,7 @@ SIGNIFICANT_KINDS = {
     "gave_up",
     "gave-up",
     "timed_out",
+    "verification_failed",  # Hermes 1.0 terminal verdict kind
 }
 _PENDING_LOCK = threading.Lock()
 _EVENT_LINE = re.compile(r"^event (\S+) task (\S+) kind (\S+) status (\S+)")
