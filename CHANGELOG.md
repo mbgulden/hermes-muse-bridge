@@ -1,5 +1,30 @@
 # Changelog — hermes-muse-bridge
 
+## 1.9.0 (2026-12-12)
+
+Lands the installed listener as the released truth (audit lane F decision 4:
+box repo 1.8.1 / staging 1.8.2 / installed 1.9.0 — installed wins). The
+listener in `muse-vm/inbox-listener.py` is the live 1.9.0, sanitized:
+tailnet IP and box hostname replaced with placeholders, GitHub owner/hub
+repo moved to `BRIDGE_GITHUB_OWNER` / `BRIDGE_GITHUB_HUB_REPO` env vars
+(placeholder defaults — set them on install), deployment procedure paths
+genericized to `~/workspace/procedures/`. Leak scan clean (0 credential,
+0 PII findings); smoke tests cover VERSION, bounded flag rotation, and
+fail-closed webhook signature checks.
+
+Since 1.8.2 the installed listener had gained, unreleased:
+
+- **GitHub webhook receiver** (`POST /github-webhook`, Dec 3): HMAC-SHA256
+  verified against `GITHUB_WEBHOOK_SECRET` (fail-closed 401 when unset),
+  delivery dedupe, hub-push and PR/check-run flag routing.
+- **Kanban DB-corrupt event leg** (`POST /kanban-db-corrupt`, Dec 3).
+- **Event-driven routing trigger** (Dec 7): fleet task creations matching
+  the authoring gate's audit/judgment title patterns are captured and
+  flushed to a routing flag after a 45s quiet window.
+- **Bounded flag rotation** (Dec 12, lane C): merged flag event lines cap
+  at 200 (`_bound_flag_lines`), oldest rotated out with a count note.
+- Hermes 1.0 event-kind tolerance (unknown kinds logged, never wake).
+
 ## 1.8.2 (2026-12-12)
 
 Hermes 1.0 compatibility (audit P5, Dec 12 2026). Verified against live
