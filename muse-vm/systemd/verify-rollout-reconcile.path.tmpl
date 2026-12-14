@@ -1,0 +1,10 @@
+[Unit]
+Description=Watch rollout manifest + registry for change-triggered reconcile (Phase 3)
+After=network.target
+
+[Path]
+PathModified=__HOME__/workspace/verify-rollout/manifest.tsv
+PathModified=__HOME__/workspace/verify-rollout/REGISTRY.md
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,13 @@
+[Unit]
+Description=Run knowledge sync on watched-input change, debounced + locked (Phase 3)
+After=network.target
+Wants=network.target
+
+[Service]
+Type=oneshot
+Environment=HOME=__HOME__
+Environment=HTTPS_PROXY=__HTTPS_PROXY__
+ExecStart=__HOME__/workspace/bin/okf-sync-path.sh
+# A short timer budget orphaned children mid-push (Dec 7, 2026); the path
+# run gets the hourly cron's 1h budget.
+TimeoutStartSec=3600

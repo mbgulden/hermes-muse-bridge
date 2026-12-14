@@ -1,0 +1,7 @@
+[Unit]
+Description=Flag lane-pass wake on reviewer-direct queue change (Phase 3)
+
+[Service]
+Type=oneshot
+Environment=HOME=__HOME__
+ExecStart=__HOME__/workspace/bin/muse-direct-queue-flag.sh

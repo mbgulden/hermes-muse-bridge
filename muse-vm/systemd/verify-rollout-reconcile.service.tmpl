@@ -1,0 +1,15 @@
+[Unit]
+Description=Run rollout reconcile on manifest/registry change (Phase 3)
+After=network.target
+Wants=network.target
+
+[Service]
+Type=oneshot
+Environment=HOME=__HOME__
+# The reconcile reads the live board over SSH, which needs the tunnel
+# proxy — without it the board read fails fast and the reconcile silently
+# reports 0 board tasks (false MISSING-TASK flags, seen Dec 7, 2026).
+Environment=HTTPS_PROXY=__HTTPS_PROXY__
+ExecStart=__HOME__/workspace/bin/verify-rollout-reconcile-path.sh
+# The reconcile does a live board read (120s timeout inside); 600s is generous.
+TimeoutStartSec=600
