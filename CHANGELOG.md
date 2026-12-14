@@ -1,5 +1,31 @@
 # Changelog — hermes-muse-bridge
 
+## 1.9.1 (2026-12-14)
+
+Drift sync from the live deployment (Dec 14 maintenance audit), sanitized:
+
+- **Inbox watch** (`muse-vm/inbox-watch.sh`): Dec 13 batched-listing repair
+  (one SSH call lists requests + responses; answered ids are a local set
+  lookup instead of a per-request SSH round-trip), upload+verify in the
+  same remote shell, `KANBAN_BOARD` board addressing per the kanban_compat
+  shim, and unknown event kinds logged/passed through without waking.
+  The repo's claim-aware guard is retained.
+- **Units installer** (`muse-vm/install-muse-units.sh`): okf-threads-sync
+  timer retired Dec 7 (hourly cron is sole driver) and bench-watch retired
+  Dec 12 (listener flag + backstop remain); templates kept for the record.
+  Phase 3 file-change watches added (okf-sync-watch, muse-direct-queue,
+  verify-rollout-reconcile, status-truth) with sanitized templates
+  (`__HOME__` rendered at install). Timers/paths install only when their
+  service installed on this host.
+- **hermes-kanban-tasks skill**: synced to the live skill (body template
+  v2, copy-brief gate, verifier rules, reliability-stack and skill-routing
+  rules, generalist adaptive routing, expanded review sweep), sanitized —
+  operator names/businesses/paths/endpoints generalized to roles,
+  placeholders, and `~/workspace/procedures/`.
+- check-copy.py needed no change: the Nov 3 watch rules + banned
+  real/really already landed sanitized; remaining diff was
+  generalization-only.
+
 ## 1.9.0 (2026-12-12)
 
 Lands the installed listener as the released truth (audit lane F decision 4:

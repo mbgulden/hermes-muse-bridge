@@ -1,0 +1,16 @@
+[Unit]
+Description=Watch knowledge-sync inputs for change-triggered sync (Phase 3)
+After=network.target
+
+# Narrow watch: systemd .path watches direct children only, so deep trees
+# are unwatched by design — an hourly cron backstop covers them. Watched
+# here: the hottest human-edited inputs. Adjust to your layout.
+[Path]
+PathModified=__HOME__/workspace/okf/threads
+PathModified=__HOME__/memory
+PathModified=__HOME__/MEMORY.md
+PathModified=__HOME__/USER.md
+PathModified=__HOME__/AGENTS.md
+
+[Install]
+WantedBy=multi-user.target

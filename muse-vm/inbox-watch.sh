@@ -77,7 +77,14 @@ ASSIGNEE_SQL=$(printf "'%s', " $(echo "$ASSIGNEES" | tr ',' ' ') | sed 's/, $//'
 REMOTE_REQ="$BOX_HOME/${NAME_PREFIX}-inbox/requests"
 REMOTE_RESP="$BOX_HOME/${NAME_PREFIX}-inbox/responses"
 REMOTE_QUAR="$BOX_HOME/${NAME_PREFIX}-inbox/quarantine"
-KANBAN_DB="$BOX_HOME/kanban.db"
+# Board addressing per kanban_compat shim (plan §7): default board path is
+# unchanged on v0.17 and 1.0; named boards resolve under kanban/boards/.
+KANBAN_BOARD="${KANBAN_BOARD:-default}"
+if [ "$KANBAN_BOARD" = "default" ]; then
+  KANBAN_DB="$BOX_HOME/kanban.db"
+else
+  KANBAN_DB="$BOX_HOME/kanban/boards/$KANBAN_BOARD/kanban.db"
+fi
 TASK_PREFIX="${NAME_PREFIX}-task-"
 export TASK_PREFIX
 LEGACY_TASK_PREFIX="${BRIDGE_LEGACY_PREFIX:-jimmy}-task-"
@@ -145,7 +152,7 @@ PROBE_RC=0
 PROBE_OUT=$($MWH "true" 2>/dev/null) || PROBE_RC=$?
 WALL_URL=$(printf '%s' "$PROBE_OUT" | grep -o 'https://login\.tailscale\.com/a/[A-Za-z0-9]*' | head -1 || true)
 if [ -n "$WALL_URL" ]; then
-  log "SSH wall up — skipping remote steps (inbox, kanban tail, ${NAME_PREFIX}-worker). Michael must visit: $WALL_URL"
+  log "SSH wall up — skipping remote steps (inbox, kanban tail, ${NAME_PREFIX}-worker). The operator must visit: $WALL_URL"
   log "=== watch run end (wall) ==="
   exit 0
 fi
@@ -156,23 +163,39 @@ if [ "$PROBE_RC" -ne 0 ]; then
 fi
 
 # ── Step 2: Agent inbox ──
-FILES=$($MWH "ls -1 $REMOTE_REQ/*.md 2>/dev/null" 2>/dev/null | grep '\.md$' | grep -v "Warning:" || true)
+# Batched listing (repair 2026-12-13): ONE SSH call lists requests and
+# responses together. The old loop ran a `test -f` SSH round-trip per
+# request to skip answered ones — with 89 answered canary filings that
+# alone ate the run's whole budget (~2s each, worse under load), three
+# consecutive runs died in this phase, and kanban tail + briefing were
+# never reached (watermark stuck while box events piled up). Answered
+# ids are now a local set lookup; only genuinely new requests cost SSH.
+INBOX_LIST=$($MWH "ls -1 $REMOTE_REQ/*.md 2>/dev/null; echo __RESPONSES__; ls -1 $REMOTE_RESP/*.response.md 2>/dev/null" 2>/dev/null | grep -v "Warning:" || true)
+FILES=$(printf '%s\n' "$INBOX_LIST" | awk '/^__RESPONSES__$/{exit} /\.md$/')
+ANSWERED=$(printf '%s\n' "$INBOX_LIST" | awk 'seen && /\.response\.md$/{sub(/.*\//,""); sub(/\.response\.md$/,""); print} /^__RESPONSES__$/{seen=1}')
 
 if [ -z "$FILES" ]; then
   log "no requests"
 fi
 
+skip_count=0
 if [ -n "$FILES" ]; then
 for f in $FILES; do
   fname=$(basename "$f")
   id="${fname%.md}"
 
-  # Skip if already processed (response exists)
-  EXISTS=$($MWH "test -f $REMOTE_RESP/${id}.response.md && echo yes || echo no" 2>/dev/null | grep -v "Warning:" | tail -1)
-  if [ "$EXISTS" = "yes" ]; then
-    log "skip $id (already has response)"
-    continue
-  fi
+  # Skip if already processed (response exists in the batched listing)
+  case "
+$ANSWERED
+" in
+    *"
+$id
+"*)
+      skip_count=$((skip_count + 1))
+      continue
+      ;;
+  esac
+
 
   log "processing $id"
 
@@ -262,7 +285,7 @@ for f in $FILES; do
     echo ""
     case "$TYPE" in
       escalation)
-        echo "Escalation received. Jimmy will surface this to Michael in chat."
+        echo "Escalation received. The reviewer will surface this to the operator in chat."
         echo ""
         echo "Handler v1: automatic escalation routing is not yet implemented."
         echo "The request has been logged and will be reviewed."
@@ -270,8 +293,8 @@ for f in $FILES; do
       question)
         echo "Question received. Handler v1 does not auto-answer questions yet."
         echo ""
-        echo "Your question has been logged. Jimmy will review and respond,"
-        echo "or route it to Michael if it needs his input."
+        echo "Your question has been logged. The reviewer will review and respond,"
+        echo "or route it to the operator if it needs their input."
         ;;
       incident)
         echo "Incident received and routed to the muse lane as kanban task $ROUTED_TASK."
@@ -281,12 +304,12 @@ for f in $FILES; do
       judgment)
         echo "Judgment request received. Handler v1 does not auto-judge yet."
         echo ""
-        echo "The request has been logged for Jimmy's review."
+        echo "The request has been logged for the reviewer's review."
         ;;
       review-request)
         echo "Review request received. Handler v1 does not auto-review yet."
         echo ""
-        echo "The artifact path has been logged. Jimmy will review manually"
+        echo "The artifact path has been logged. The reviewer will review manually"
         echo "or dispatch it through the pstack-interrogate playbook."
         ;;
       *)
@@ -295,12 +318,12 @@ for f in $FILES; do
     esac
   } > "$RESP"
 
-  # Upload response to the box
+  # Upload response to the box and verify in the SAME remote shell.
+  # Separate upload/verify SSH calls raced the box canary (2026-12-13
+  # 13:07Z): it saw the response, deleted request+response, and the
+  # verify call then reported FAILED on a successful round-trip.
   RB64=$(base64 -w0 "$RESP")
-  $MWH "echo '$RB64' | base64 -d > '$REMOTE_RESP/${id}.response.md'" 2>/dev/null | grep -v "Warning:" || true
-
-  # Verify
-  VERIFY=$($MWH "test -f '$REMOTE_RESP/${id}.response.md' && echo yes || echo no" 2>/dev/null | grep -v "Warning:" | tail -1)
+  VERIFY=$($MWH "echo '$RB64' | base64 -d > '$REMOTE_RESP/${id}.response.md' && test -f '$REMOTE_RESP/${id}.response.md' && echo yes || echo no" 2>/dev/null | grep -v "Warning:" | tail -1)
   if [ "$VERIFY" = "yes" ]; then
     log "  response written for $id"
   else
@@ -308,6 +331,8 @@ for f in $FILES; do
   fi
 done
 fi
+
+[ "$skip_count" -gt 0 ] && log "inbox: skipped $skip_count already-answered request(s) (batched listing, no per-request SSH)"
 
 log "=== watch run end (inbox) ==="
 
@@ -356,7 +381,7 @@ done
 # ── Kanban event tail ──
 # Poll task_events in kanban.db for new lifecycle events since last watermark.
 # Significant events (completed, blocked, crashed, failed) are logged for
-# Jimmy's awareness. This gives event-based visibility into the kanban board
+# the reviewer's awareness. This gives event-based visibility into the kanban board
 # without webhooks or new services.
 
 WATERMARK="$HOME/workspace/inbox/kanban-event-watermark"
@@ -402,6 +427,10 @@ else:
             print(f\"KANBAN {kind.upper()}: {title} (task {e.get('task_id')})\", file=sys.stderr)
         elif kind in ('claimed',):
             print(f\"KANBAN claimed: {title} by {e.get('assignee', '?')}\", file=sys.stderr)
+        elif kind not in ('created', 'promoted', 'reclaimed', 'assigned', 'commented', 'edited', 'unblocked', 'block_loop_detected', 'heartbeat', 'checkpoint', 'spawned', 'owner_admitted', 'worker_bound', 'worker_lost', 'worker_result', 'worker_registered', 'protocol_violation', 'claim_extended', 'reaper_reclaimed', 'reclaim_deferred', 'respawn_guarded', 'terminal_worker_reaped', 'archived', 'model_override_set', 'verification_failed', 'specified', 'skipped_nonspawnable', 'attached'):
+            # Unknown kind (1.0 additions): log and pass through, watermark
+            # still advances; never error, never wake (plan §7).
+            print(f\"KANBAN unknown-kind {kind}: {title} (task {e.get('task_id')})\", file=sys.stderr)
     print(max(e['id'] for e in events))
 " 2>> "$LOG")
   # Append significant events to the log
@@ -420,7 +449,7 @@ for e in events:
   log "kanban: watermark $LAST_ID → $NEW_WATERMARK"
 fi
 
-# ── Jimmy as kanban worker: retry failed tasks ──
+# ── Reviewer as kanban worker: retry failed tasks ──
 # If a subagent was dispatched but never wrote a .done marker, the task failed.
 # Increment consecutive_failures, re-queue for retry. After 3 failures, block it.
 BRIEF_FILES=()
@@ -514,7 +543,7 @@ else:
     if fails >= 3:
         db.execute(\"UPDATE tasks SET status='blocked', consecutive_failures=? WHERE id = ? AND status = 'running'\", (fails, '$tid'))
         db.execute(\"INSERT INTO task_events (task_id, kind, payload, created_at) VALUES (?, 'blocked', ?, strftime('%s','now'))\",
-                   ('$tid', '{\"reason\": \"3 consecutive failures, escalated to Michael\"}'))
+                   ('$tid', '{\"reason\": \"3 consecutive failures, escalated to the operator\"}'))
         print(f'BLOCKED $tid after {fails} failures')
     else:
         # BR-17: the retry flip clears the five task-row lock fields in the

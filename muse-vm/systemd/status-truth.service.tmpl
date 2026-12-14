@@ -1,0 +1,11 @@
+[Unit]
+Description=Regenerate STATUS.md + core-doc status blocks from live sources
+After=network.target
+Wants=network.target
+
+[Service]
+Type=oneshot
+Environment=HOME=__HOME__
+Environment=HTTPS_PROXY=__HTTPS_PROXY__
+ExecStart=__HOME__/workspace/bin/status-truth-path.sh
+TimeoutStartSec=300

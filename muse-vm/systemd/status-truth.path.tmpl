@@ -1,0 +1,15 @@
+[Unit]
+Description=Watch live sources for generated core-docs status (Dec 14, 2026)
+After=network.target
+
+# Event sources: board events land as files in kanban-push via the
+# listener tunnel; memory/thread/queue edits are direct file changes.
+# Backstop: an hourly cron runs the generator before syncing.
+[Path]
+PathModified=__HOME__/workspace/inbox/kanban-push
+PathModified=__HOME__/MEMORY.md
+PathModified=__HOME__/workspace/okf/threads
+PathModified=__HOME__/workspace/procedures/muse-direct-queue.md
+
+[Install]
+WantedBy=multi-user.target
