@@ -1,0 +1,18 @@
+Title: ops- Widget count export for the pricing page
+
+Goal: Produce the nightly widget count table the pricing page refresh reads.
+
+Deliverable: ~/workspace/widget-counts/widget-count-2026-11-15.md
+
+Human-equivalent estimate: ~10 min
+Fleet-adjusted estimate (x3): ~30 min agent time.
+
+Cap: 120 minutes (--max-runtime 7200).
+
+DELIVERABLE-FIRST: your first action creates the deliverable file at the path above with its full skeleton, before anything else.
+REPORT-BEFORE-TIMEOUT: by 80% of the cap (96 minutes in), the deliverable is in its final state for this attempt and a summary comment is posted, finished or not.
+
+Acceptance criteria:
+- The deliverable file exists at the path above and lists one row per widget line
+- Row count in the file matches the source table count
+- A summary comment is posted on this task naming the row count

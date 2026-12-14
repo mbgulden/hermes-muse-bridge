@@ -1,5 +1,30 @@
 # Changelog — hermes-muse-bridge
 
+## 1.9.2 (2026-12-14)
+
+Remaining drift from the Dec 14, 2026 maintenance audit, sanitized:
+
+- **hermes-kanban-tasks checker suite** (`skills/hermes-kanban-tasks/`):
+  `check-task-size.py` synced to live (family-title, audit/judgment
+  routing, verifier-first, Task Shape v2 gates (a)-(g), P2 cost gate) —
+  fleet/free-tier assignee names, durable roots, and the kanban DB path
+  are env-configurable (`FLEET_ASSIGNEES`, `FREE_TIER_ASSIGNEES`,
+  `DURABLE_ROOTS`, `KANBAN_DB`) with generic defaults; the recorded
+  override is the operator override. `check-body-verifier.py` (body/
+  verifier pairing gate; box verifier lookup via `BOX_PATH_PREFIX` +
+  `BOX_SSH_HELPER`), `cost-table.json`, `templates/` (body v2 + worked
+  example), `fixtures/` and `tests/` (v1 + v2 fixture suites) added.
+  Pair fixtures are self-contained via a bundled fixture verifier;
+  the v2 runner's local bench-body regression is opt-in
+  (`BENCH_BODIES_DIR`, skipped when unset).
+- **Phase 3 ExecStart scripts** (`muse-vm/`): `muse-direct-queue-flag.sh`,
+  `okf-sync-path.sh`, `status-truth-path.sh`,
+  `verify-rollout-reconcile-path.sh` — the scripts the 1.9.1 path units
+  invoke from `~/workspace/bin/`. Queue/procedure/generator/reconcile
+  paths are env-overridable with `~/workspace/procedures/`-style
+  defaults matching the unit templates; each skips cleanly when its
+  downstream script is absent. Templates/installer unchanged.
+
 ## 1.9.1 (2026-12-14)
 
 Drift sync from the live deployment (Dec 14 maintenance audit), sanitized:
