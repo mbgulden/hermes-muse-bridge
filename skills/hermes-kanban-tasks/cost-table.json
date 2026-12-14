@@ -1,0 +1,88 @@
+{
+  "generated_by": "build-cost-table.py (P2 cost gate)",
+  "floor_cutoff_epoch": 1794207600,
+  "turn_budget": 90,
+  "population": "first runs, 2h-cap-floor regime, with metadata turn_count",
+  "n_first_runs": 3875,
+  "n_with_turns": 2700,
+  "per_family_turns": 17.8,
+  "est_turns_corr_completed": 0.244,
+  "classes": {
+    "pr-fix": {
+      "n_all": 144,
+      "n_completed": 74,
+      "n_gave_up": 7,
+      "n_timed_out": 41,
+      "p50_completed": 29,
+      "p75_completed": 62,
+      "p90_completed": 107,
+      "p75_all": 43
+    },
+    "serves-a-model": {
+      "n_all": 3,
+      "n_completed": 1,
+      "n_gave_up": 1,
+      "n_timed_out": 0,
+      "p50_completed": 26,
+      "p75_completed": 26,
+      "p90_completed": 26,
+      "p75_all": 130
+    },
+    "runs-a-suite": {
+      "n_all": 983,
+      "n_completed": 459,
+      "n_gave_up": 9,
+      "n_timed_out": 409,
+      "p50_completed": 22,
+      "p75_completed": 31,
+      "p90_completed": 59,
+      "p75_all": 23
+    },
+    "data-transform": {
+      "n_all": 27,
+      "n_completed": 20,
+      "n_gave_up": 0,
+      "n_timed_out": 4,
+      "p50_completed": 14,
+      "p75_completed": 17,
+      "p90_completed": 25,
+      "p75_all": 24
+    },
+    "page-edit": {
+      "n_all": 142,
+      "n_completed": 53,
+      "n_gave_up": 4,
+      "n_timed_out": 44,
+      "p50_completed": 52,
+      "p75_completed": 133,
+      "p90_completed": 170,
+      "p75_all": 78
+    },
+    "doc": {
+      "n_all": 918,
+      "n_completed": 426,
+      "n_gave_up": 20,
+      "n_timed_out": 290,
+      "p50_completed": 20,
+      "p75_completed": 46,
+      "p90_completed": 100,
+      "p75_all": 38
+    },
+    "none": {
+      "n_all": 483,
+      "n_completed": 185,
+      "n_gave_up": 4,
+      "n_timed_out": 194,
+      "p50_completed": 26,
+      "p75_completed": 59,
+      "p90_completed": 116,
+      "p75_all": 53
+    }
+  },
+  "notes": [
+    "p75_completed is the gate's base prediction per class.",
+    "Classes with n_completed < 10 are thin: the gate falls back to the next class in specificity order with n>=10 and warns.",
+    "per_family_turns applies only when the body runs a suite across families (suite marker + F>1).",
+    "Step count (r=-0.08) and artifact count (r=-0.13) do not predict turns and do not enter the gate; estimate minutes (r=0.24) is reported, not used."
+  ]
+}

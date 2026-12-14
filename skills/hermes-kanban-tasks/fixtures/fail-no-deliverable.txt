@@ -1,0 +1,19 @@
+Title: ops- Widget count export for the pricing page
+
+Goal: Produce the nightly widget count table the pricing page refresh reads.
+
+Deliverable: a short markdown summary of the widget counts, posted as a comment on this task when the run finishes.
+Verifier: python3 ~/workspace/widget-counts/verify_widget_count.py --expect-rows 42
+
+Human-equivalent estimate: ~10 min
+Fleet-adjusted estimate (x3): ~30 min agent time.
+
+Cap: 120 minutes (--max-runtime 7200).
+
+DELIVERABLE-FIRST: your first action creates the deliverable skeleton, before anything else.
+REPORT-BEFORE-TIMEOUT: by 80% of the cap (96 minutes in), the summary is in its final state for this attempt and posted, finished or not.
+
+Acceptance criteria:
+- The summary comment lists one row per widget line
+- The verifier command exits 0 against the produced counts
+- A summary comment is posted on this task naming the row count
