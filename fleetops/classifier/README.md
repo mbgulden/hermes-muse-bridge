@@ -31,11 +31,13 @@ coverage is reported beside the rate, never blended into it.
 from fleetops.classifier import classify_failures, first_run_value_success
 
 split = classify_failures(tasks, runs, comments,
-                          profiles={"kai", "george", "ned", "fred"})
+                          profiles={"kai", "george", "ned", "fred", "fred2", "fred3",
+                                    "fred4", "fred5", "fred6", "fred7", "fred8"})
 print(split["first_runs"])   # counts per class + task-caused share
 
 value = first_run_value_success(tasks, runs, comments,
-                                profiles={"kai", "george", "ned", "fred"})
+                                profiles={"kai", "george", "ned", "fred", "fred2", "fred3",
+                                    "fred4", "fred5", "fred6", "fred7", "fred8"})
 print(value)                 # rate + verdict coverage, separately
 ```
 
