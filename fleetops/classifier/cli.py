@@ -4,11 +4,18 @@ Reads a kanban.db snapshot read-only and prints the failure-cause split
 (all runs and first runs) plus first-run value success, as JSON.
 
 Usage:
-    python -m fleetops.classifier.cli /path/to/kanban.db \
-        [--profiles kai,george,ned,fred]
+    python -m fleetops.classifier.cli /path/to/kanban.db \\
+        [--profiles kai,george,ned,fred,fred2,...,fred8] [--reviewer-labels]
 
-The population defaults to the fleet profiles kai, george, ned, fred
-(orchestrator rows fold into fred). Pass --profiles '' for all tasks.
+The population defaults to kai, george, ned and the fred family
+fred, fred2-fred8 (Dec 18, 2026; orchestrator folds into fred).
+Pass --profiles '' for all tasks.
+
+With --reviewer-labels, the output also carries a `reviewer_labels`
+table: one row per failed run the classifier leaves unclassified, with
+the latest reviewer-authored explicit `cause <class>` label when one
+exists (the reviewer-label fallback, P-2026-11-27-05). The default
+output shape is unchanged.
 """
 from __future__ import annotations
 
@@ -18,9 +25,15 @@ import sqlite3
 import sys
 from typing import Any, Dict, List
 
-from .classifier import classify_failures, first_run_value_success
+from .classifier import (
+    classify_failures,
+    first_run_value_success,
+    reviewer_labels_for_unclassified,
+)
 
-DEFAULT_PROFILES = ("kai", "george", "ned", "fred")
+DEFAULT_PROFILES = ("kai", "george", "ned", "fred") + tuple(
+    f"fred{i}" for i in range(2, 9)
+)
 
 
 def load_rows(db_path: str) -> Dict[str, List[Dict[str, Any]]]:
@@ -44,6 +57,12 @@ def main(argv: List[str] | None = None) -> int:
         help="comma-separated assignee filter (orchestrator folds into fred); "
         "empty string means all tasks",
     )
+    parser.add_argument(
+        "--reviewer-labels",
+        action="store_true",
+        help="also print the reviewer-label fallback table for "
+        "unclassified failed runs",
+    )
     args = parser.parse_args(argv)
 
     profiles = [p.strip() for p in args.profiles.split(",") if p.strip()] or None
@@ -57,6 +76,10 @@ def main(argv: List[str] | None = None) -> int:
             rows["tasks"], rows["runs"], rows["comments"], profiles=profiles
         ),
     }
+    if args.reviewer_labels:
+        result["reviewer_labels"] = reviewer_labels_for_unclassified(
+            rows["tasks"], rows["runs"], rows["comments"], profiles=profiles
+        )
     print(json.dumps(result, indent=1, sort_keys=True))
     return 0
 

@@ -9,8 +9,12 @@ Usage:
         [--window-days 7] [--cap 8] [--rates rates.json] \
         [--electricity-usd 12.34] [--format json|markdown]
 
-The population defaults to the fleet profiles kai, george, ned, fred
-(orchestrator rows fold into fred). Pass --profiles '' for all tasks.
+The population defaults to the fleet profiles kai, george, ned and
+the fred family fred, fred2-fred8 (orchestrator rows fold into fred).
+Pass --profiles '' for all tasks. Saturation is judged per profile
+against --profile-cap (default 8, the board's per-profile cap;
+--profile-caps overrides individual profiles, e.g. fred=8,kai=4);
+--cap remains an optional board-total cap read beside it.
 --rates is a JSON file holding the replacement-cost rate table:
 {"reference_model": str, "input_per_million": float,
 "output_per_million": float}. Without it, the extract names the
@@ -56,6 +60,10 @@ def build_parser() -> argparse.ArgumentParser:
                         help="weekly window length in days (default: 7)")
     parser.add_argument("--cap", type=int, default=None,
                         help="board concurrency cap for the saturation section")
+    parser.add_argument("--profile-cap", type=int, default=8,
+                        help="per-profile concurrency cap (default 8)")
+    parser.add_argument("--profile-caps", default=None,
+                        help="per-profile cap overrides, e.g. fred=8,kai=4")
     parser.add_argument("--rates", default=None,
                         help="path to a JSON rate table (see module docstring)")
     parser.add_argument("--electricity-usd", type=float, default=None,
@@ -70,10 +78,23 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: List[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     profiles = [p.strip() for p in args.profiles.split(",") if p.strip()] or None
+    profile_caps: Dict[str, int] = {}
+    if args.profile_caps:
+        for part in args.profile_caps.split(","):
+            part = part.strip()
+            if not part:
+                continue
+            name, sep, value = part.partition("=")
+            if not sep or not value.strip().isdigit():
+                print(f"error: bad --profile-caps entry {part!r}", file=sys.stderr)
+                return 2
+            profile_caps[name.strip()] = int(value)
     config: Dict[str, Any] = {
         "profiles": profiles,
         "window_days": args.window_days,
         "concurrency_cap": args.cap,
+        "profile_cap": args.profile_cap,
+        "profile_caps": profile_caps,
         "electricity_usd": args.electricity_usd,
         "electricity_usd_all_time": args.electricity_usd_all_time,
     }

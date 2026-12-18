@@ -323,7 +323,9 @@ def test_saturation_flag_off_below_cap():
 
 
 def test_saturation_flags_are_null_without_a_cap():
-    extract = build(main_snapshot())
+    # Dec 18, 2026: per-profile caps are the default read, so the
+    # null shape needs both caps explicitly off.
+    extract = build(main_snapshot(), profile_cap=None)
     sat = extract["saturation"]
     assert sat["concurrency_cap"] is None
     assert sat["at_cap_now"] is None
@@ -518,3 +520,53 @@ def test_stratified_sections_on_empty_board_and_markdown():
     assert "shape-9: 66.7% (2/3)" in text
     assert "organic: 50.0% (1/2)" in text
     assert "Failed first runs (window), stratified" in text
+
+
+# --- Dec 18, 2026: fred-family population + per-profile caps -------------
+
+def test_default_population_includes_fred_family():
+    tasks = [task("f3", assignee="fred3", completed_at=NOW - 1000),
+             task("f8", assignee="fred8", completed_at=NOW - 1000),
+             task("k1", assignee="kai", completed_at=NOW - 1000)]
+    runs = [run("f3", profile="fred3", rid=1),
+            run("f8", profile="fred8", rid=2),
+            run("k1", profile="kai", rid=3)]
+    extract = build({"tasks": tasks, "runs": runs, "comments": []})
+    assert "fred3" in extract["population_profiles"]
+    assert "fred8" in extract["population_profiles"]
+    window = extract["run_outcome_first_run_success"]["window"]
+    assert window["first_runs"] == 3
+    # fred stratum is the whole family; kai is non-fred.
+    assert window["stratified"]["by_profile"]["fred"]["first_runs"] == 2
+    assert window["stratified"]["by_profile"]["non_fred"]["first_runs"] == 1
+    assert window["profiles"]["fred3"]["first_runs"] == 1
+
+
+def test_per_profile_saturation_judged_per_profile():
+    # fred pinned at its cap of 2 for the trailing day; kai idle.
+    tasks = [task("s1", assignee="fred", status="running"),
+             task("s2", assignee="fred", status="running")]
+    runs = [run("s1", profile="fred", rid=1, started_at=NOW - 2 * DAY,
+                ended_at=None, status="running"),
+            run("s2", profile="fred", rid=2, started_at=NOW - 2 * DAY,
+                ended_at=None, status="running")]
+    extract = build({"tasks": tasks, "runs": runs, "comments": []},
+                    profile_cap=2)
+    sat = extract["saturation"]
+    assert sat["per_profile"]["fred"]["at_cap_share"] == 100.0
+    assert sat["per_profile"]["fred"]["sustained_saturation"] is True
+    assert sat["per_profile"]["fred"]["max_concurrency"] == 2
+    assert sat["per_profile"]["kai"]["sustained_saturation"] is False
+    assert sat["per_profile"]["fred3"]["cap"] == 2
+    # No total cap: board sustained = any profile sustained.
+    assert sat["concurrency_cap"] is None
+    assert sat["sustained_saturation"] is True
+
+
+def test_per_profile_cap_override_and_disable():
+    extract = build(main_snapshot(), profile_caps={"kai": 3})
+    assert extract["saturation"]["per_profile"]["kai"]["cap"] == 3
+    assert extract["saturation"]["per_profile"]["fred"]["cap"] == 8
+    off = build(main_snapshot(), profile_cap=None)
+    assert off["saturation"]["per_profile"] == {}
+    assert off["saturation"]["sustained_saturation"] is None

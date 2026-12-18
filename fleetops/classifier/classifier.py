@@ -14,9 +14,15 @@ rows are never redistributed into other classes.
 
 Also computes first-run value success: a task counts when its first run
 completed AND its deliverable earned a reviewer-authored PASS verdict
-(a completed run with no value is not a success). Verdict coverage --
-of the population's done tasks, how many carry any parseable reviewer
+(a completed run with no value is not a success). Verdict coverage -- of
+the population's done tasks, how many carry any parseable reviewer
 PASS/FAIL verdict -- is returned beside the rate, never blended in.
+
+Patch history: D-2026-11-27-01 (Nov 29, 2026, t_7bb36cf2) -- pid-not-alive
+and worker-pid-dead gateway-death patterns, blocked cap burn from
+elapsed time, no-external-service guard on the timed-out shape default,
+and the reviewer-label fallback (reviewer_cause_label /
+reviewer_labels_for_unclassified) for the review sweep (P-2026-11-27-05).
 """
 from __future__ import annotations
 
@@ -66,13 +72,33 @@ DEFAULT_REVIEWERS = frozenset(
 # failing at the task.
 HEARTBEAT_GAP_INFRA_SECONDS = 900
 
+# A blocked run that burned at least this fraction of its task's cap is a
+# cap burn (task shape), even when the run record carries no cap text.
+# D-2026-11-27-01: 44 of the 66 blocked unclassified first runs in the
+# Nov 20-27 window burned >= 80% of cap; reviewer comments corroborate
+# the line ("blocked at 6776s/7200s", "83% of cap").
+CAP_BURN_FRACTION = 0.8
+
+# Task cap used when the task row carries no max_runtime_seconds.
+DEFAULT_CAP_SECONDS = 7200
+
 _VERDICT_RE = re.compile(r"VERDICT[:\s\u2014-]+(PASS|FAIL|CLEAN|INCOMPLETE)\b", re.IGNORECASE)
+
+# Explicit reviewer cause labels in verdict comments, e.g.
+# "cause task execution". Read by reviewer_cause_label for the
+# reviewer-label fallback (P-2026-11-27-05).
+_CAUSE_LABEL_RE = re.compile(
+    r"cause[:\s]+(infrastructure|task shape|task execution|external dependency|unclassified)\b",
+    re.IGNORECASE,
+)
 
 # Infrastructure markers in a run's own record (metadata / error text).
 _INFRA_PATTERNS = tuple(
     re.compile(p, re.IGNORECASE)
     for p in (
         r"worker (process )?(died|dead|gone|killed)",
+        r"worker pid( \d+)? (is )?(dead|died|gone|killed)",
+        r"pid( \d+)? not alive",
         r"dead[- ]worker",
         r"orphaned claim",
         r"dead claim",
@@ -87,6 +113,18 @@ _INFRA_PATTERNS = tuple(
         r"connection (refused|reset|closed|aborted)",
         r"gateway (down|restart|unreachable)",
         r"\boutage\b",
+        # Dec 18, 2026 audit of the 128 unclassified failed first runs
+        # (Dec 11-18 window): 118 of 119 crashed runs carry one of
+        # these worker/owner-machinery signatures and nothing else
+        # classifiable -- managed worker lost (77), owner admission
+        # settled interrupted/failed (35), kanban owner refused/silent
+        # + gateway connection failed (the plain pid-exited remainder).
+        # The worker died under the task; that is infrastructure, and
+        # the distill policy re-runs it as-is.
+        r"managed worker lost",
+        r"owner admission settled (interrupted|failed)",
+        r"kanban owner (refused|silent)",
+        r"gateway connection failed",
     )
 )
 
@@ -112,6 +150,27 @@ _EXTERNAL_PATTERNS = tuple(
         r"verification code",
         r"\b2fa\b",
         r"reply from\b",
+        # Dec 18, 2026: blocked summaries naming a wait the old
+        # patterns missed -- review-required / ready for reviewer
+        # (a decision wait), lack of access to a referenced system.
+        r"review-required",
+        r"ready for reviewer",
+        r"\black(s|ed)?\b.{0,40}\baccess\b",
+    )
+)
+
+# Blocked-run summary signatures that read as task shape (Dec 18, 2026
+# audit: the classifier never read run.summary, so all 9 blocked
+# unclassified first runs carried their cause there and nowhere else).
+# Applied ONLY to a blocked run's own summary, never to task text or
+# to a completed run's summary.
+_BLOCKED_SHAPE_PATTERNS = tuple(
+    re.compile(p, re.IGNORECASE)
+    for p in (
+        r"duplicate of\b.{0,120}blocked-as-record",
+        r"blocked-as-record.{0,80}do not run",
+        r"verifier structurally unsatisfiable",
+        r"stopped by .{0,40}kill rule",
     )
 )
 
@@ -170,6 +229,13 @@ def _names_external_wait(text: str) -> bool:
     return any(p.search(text) for p in _EXTERNAL_PATTERNS)
 
 
+def _blocked_summary_shape(run: Mapping[str, Any]) -> bool:
+    summary = run.get("summary")
+    if not isinstance(summary, str) or not summary:
+        return False
+    return any(p.search(summary) for p in _BLOCKED_SHAPE_PATTERNS)
+
+
 def _heartbeat_gap_seconds(run: Mapping[str, Any]) -> Optional[float]:
     md = _metadata(run)
     gap = md.get("heartbeat_gap_seconds")
@@ -209,6 +275,23 @@ def _protocol_violation(run: Mapping[str, Any], text: str) -> bool:
     return bool(_PROTOCOL_RE.search(text))
 
 
+def _burned_cap(run: Mapping[str, Any], task: Mapping[str, Any]) -> bool:
+    """True when a run burned at least CAP_BURN_FRACTION of its task's cap.
+
+    Elapsed time comes from the run's own started_at/ended_at, so a
+    blocked run with no cap text in its record still reads as a cap burn
+    (task shape). Missing timestamps or a missing/zero cap never match.
+    """
+    started = run.get("started_at")
+    ended = run.get("ended_at")
+    if not isinstance(started, (int, float)) or not isinstance(ended, (int, float)):
+        return False
+    cap = task.get("max_runtime_seconds") or DEFAULT_CAP_SECONDS
+    if not isinstance(cap, (int, float)) or cap <= 0:
+        return False
+    return (ended - started) >= CAP_BURN_FRACTION * cap
+
+
 def _sorted_runs(runs: Iterable[Mapping[str, Any]]) -> List[Mapping[str, Any]]:
     return sorted(runs, key=lambda r: (r.get("started_at") or 0, r.get("id") or 0))
 
@@ -246,6 +329,34 @@ def _latest_reviewer_verdict(
             token = m.group(1).upper()
             verdict = "PASS" if token in {"PASS", "CLEAN"} else "FAIL"
     return verdict
+
+
+def reviewer_cause_label(
+    comments: Sequence[Mapping[str, Any]],
+    worker_identities: Set[str],
+    reviewers: Set[str] = DEFAULT_REVIEWERS,
+) -> Optional[str]:
+    """Latest reviewer-authored explicit cause label for a task, or None.
+
+    Parses `cause <class>` in reviewer-authored comments (e.g. the
+    review sweep's "cause task execution"). This is the reviewer-label
+    fallback (P-2026-11-27-05, D-2026-11-27-01): when the packaged
+    classifier returns unclassified for a failed run, the sweep records
+    this label as the cause of record. A label authored by the task's
+    own worker identities never counts, and a label of "unclassified"
+    is returned as-is -- the reviewer agreeing with unclassified is a
+    label, not an absence of one.
+    """
+    workers = {_normalize_author(w) for w in worker_identities}
+    reviewer_set = {_normalize_author(r) for r in reviewers}
+    label: Optional[str] = None
+    for cm in sorted(comments, key=lambda c: (c.get("created_at") or 0, c.get("id") or 0)):
+        author = _normalize_author(cm.get("author"))
+        if author not in reviewer_set or author in workers:
+            continue
+        for m in _CAUSE_LABEL_RE.finditer(cm.get("body") or ""):
+            label = m.group(1).lower()
+    return label
 
 
 def _fold_profile(profile: Optional[str]) -> Optional[str]:
@@ -315,7 +426,10 @@ def classify_run(
     # a wait on an outside reply, a credential, or a decision does the run
     # classify external dependency.
     if blocked_context:
-        own_texts = [text]
+        # The blocked run's own summary is part of its block text
+        # (Dec 18, 2026: duplicate / unsatisfiable / review-required
+        # causes lived only there).
+        own_texts = [text, str(run.get("summary") or "")]
         for cm in sorted(
             task_comments, key=lambda c: (c.get("created_at") or 0, c.get("id") or 0)
         )[-3:]:
@@ -326,9 +440,17 @@ def classify_run(
     if outcome == "timed_out":
         # Timed-out runs on the board carry cap-error text and no
         # deliverable metadata: task shape, unless the run's own record
-        # names an infrastructure cause, which wins.
+        # names an infrastructure cause, which wins. No-external-service
+        # guard (D-2026-11-27-01): a run whose record names a wait on an
+        # outside service is NOT force-read as task shape -- it returns
+        # unclassified, and the reviewer-label fallback supplies the
+        # cause. A passing mention does not prove the wait caused the
+        # timeout, so the landing is unclassified, not external
+        # dependency.
         if _names_infra(text):
             return INFRASTRUCTURE
+        if _names_external_wait(text):
+            return UNCLASSIFIED
         return TASK_SHAPE
 
     if outcome == "crashed":
@@ -362,17 +484,26 @@ def classify_run(
     if outcome == "blocked":
         # The external read already ran above. Remaining blocked runs:
         # an infrastructure cause named in the record wins; a cap burn
-        # reads as task shape; anything else the record cannot support
-        # stays unclassified.
+        # reads as task shape -- by cap text, or by elapsed time against
+        # the task's cap (D-2026-11-27-01); anything else the record
+        # cannot support stays unclassified.
         if _names_infra(text):
             return INFRASTRUCTURE
+        if _blocked_summary_shape(run):
+            return TASK_SHAPE
         if re.search(r"cap|timed out|exceeded", text, re.IGNORECASE):
+            return TASK_SHAPE
+        if _burned_cap(run, task):
             return TASK_SHAPE
         return UNCLASSIFIED
 
     if blocked_context:
         if _names_infra(text):
             return INFRASTRUCTURE
+        if _blocked_summary_shape(run):
+            return TASK_SHAPE
+        if _burned_cap(run, task):
+            return TASK_SHAPE
         return UNCLASSIFIED
 
     return UNCLASSIFIED
@@ -435,6 +566,58 @@ def classify_failures(
             split["task_caused_share"] = round(100.0 * caused / total, 1)
 
     return {"all_runs": all_split, "first_runs": first_split}
+
+
+def reviewer_labels_for_unclassified(
+    tasks: Sequence[Mapping[str, Any]],
+    runs: Sequence[Mapping[str, Any]],
+    comments: Sequence[Mapping[str, Any]],
+    profiles: Optional[Iterable[str]] = None,
+    reviewers: Set[str] = DEFAULT_REVIEWERS,
+) -> List[Dict[str, Any]]:
+    """Reviewer-label fallback table for every failed run the classifier
+    leaves unclassified (P-2026-11-27-05, D-2026-11-27-01).
+
+    Returns one row per unclassified failed run: {'task_id', 'run_id',
+    'first_run', 'reviewer_label'} where reviewer_label is the latest
+    reviewer-authored explicit `cause <class>` label, or None when no
+    reviewer named one. The review sweep records a non-None label as
+    the cause of record; rows with None stay unclassified -- a missing
+    pattern signal, not a verdict.
+    """
+    profile_set = {_fold_profile(p) for p in profiles} if profiles is not None else None
+    runs_by_task: Dict[Any, List[Mapping[str, Any]]] = {}
+    for r in runs:
+        runs_by_task.setdefault(r.get("task_id"), []).append(r)
+    comments_by_task: Dict[Any, List[Mapping[str, Any]]] = {}
+    for cm in comments:
+        comments_by_task.setdefault(cm.get("task_id"), []).append(cm)
+
+    rows: List[Dict[str, Any]] = []
+    for task in tasks:
+        if not _in_population(task, profile_set):
+            continue
+        tid = task.get("id")
+        task_runs = runs_by_task.get(tid, [])
+        task_comments = comments_by_task.get(tid, [])
+        ordered = _sorted_runs(task_runs)
+        workers = {task.get("assignee")} | {r.get("profile") for r in task_runs}
+        workers.discard(None)
+        for idx, run in enumerate(ordered):
+            cls = classify_run(run, task, task_runs, task_comments, reviewers)
+            if cls is None or cls != UNCLASSIFIED:
+                continue
+            rows.append(
+                {
+                    "task_id": tid,
+                    "run_id": run.get("id"),
+                    "first_run": idx == 0,
+                    "reviewer_label": reviewer_cause_label(
+                        task_comments, workers, reviewers
+                    ),
+                }
+            )
+    return rows
 
 
 def first_run_value_success(

@@ -15,6 +15,8 @@ from .classifier import (
     classify_run,
     first_run_value_success,
     is_failed_run,
+    reviewer_cause_label,
+    reviewer_labels_for_unclassified,
 )
 
 __all__ = [
@@ -31,4 +33,6 @@ __all__ = [
     "classify_run",
     "first_run_value_success",
     "is_failed_run",
+    "reviewer_cause_label",
+    "reviewer_labels_for_unclassified",
 ]
