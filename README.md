@@ -88,6 +88,7 @@ See [INSTALL.md](INSTALL.md) for the full walkthrough.
 | `skills/muse-kanban-worker/` | Muse VM | Documents the worker loop for Muse |
 | `skills/hermes-kanban-tasks/` | Muse VM | Task authoring: sizing, acceptance criteria, timed-run clauses, review gates, and the mechanical task-size checker |
 | `plugins/agent-checkpoint/` | Hermes box | Budget checkpoints for long runs (v0.3.0): persists the checkpoint itself (file + kanban comment) at 50% / 80% of a run's budget — tool-boundary hooks + a watchdog thread, so single-turn runs can't cross their budget silently — plus interval checkpoints for uncapped runs. Ships with LICENSE, README, and its test suite |
+| `plugins/skill-index/` | Hermes box | Level-1 skill index injection (E5.1): on the first turn of every run, injects frontmatter name+description for every installed skill via the pre_llm_call hook, so invocation does not depend on the brief naming a skill. Additive, fail-open, once per run; ships with README and its test suite |
 | `plugins/kanban-stream/` | Hermes box | Live-streams kanban workers to Telegram: one message per task, edited in place as the worker goes, with mid-task steering from Telegram via the companion daemon (`bin/steer.py`). Ships with its smoke suite |
 | `muse-vm/checkers/` | Muse VM | The prose-to-checkers stack: mechanical gates for copy, leaks, OKF sync content, port quality, PR evidence, uncommitted work, fleet compliance, and verify-CLI grading, plus the task-size specimen set and example operator-data files |
 
