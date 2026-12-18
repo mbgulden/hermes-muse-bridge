@@ -58,18 +58,21 @@ packaged definitions and the running definitions are the same code.
    reported only where the caller supplies a running-cost figure
    (`electricity_usd` for the window, `electricity_usd_all_time`);
    otherwise it is null, never invented.
-7. **Slot saturation**: running runs now against the concurrency cap
-   (passed in as data; with no cap configured the flags are null and
-   saturation is never claimed). Sustained saturation is defined as:
-   over the trailing 24 hours, the board sat at the cap for at least
-   50% of the time, with concurrency reconstructed from run start/end
-   intervals. Both thresholds are config data
-   (`saturation_window_hours` / `saturation_share`), so a deployment
-   can move them without a code change.
+7. **Slot saturation**: running runs now against per-profile
+   concurrency caps (default 8 per population profile, config data
+   `profile_cap` / `profile_caps`; an optional board-total
+   `concurrency_cap` reads beside them). Sustained saturation is
+   defined as: over the trailing 24 hours, a profile sat at its cap
+   for at least 50% of the time, with concurrency reconstructed from
+   run start/end intervals; board sustained means any profile
+   sustained (or the total cap, when one is configured). Both
+   thresholds are config data (`saturation_window_hours` /
+   `saturation_share`), so a deployment can move them without a code
+   change.
 
 Sections 2, 3, and 4 are also reported **stratified**, beside the
 headline, never replacing it: organic vs shape-9 trace-farming and
-fred vs non-fred, with per-profile detail on section 3. Shape-9 is
+fred-family (fred, fred2-fred8, orchestrator) vs non-fred, with per-profile detail on section 3. Shape-9 is
 a synthetic workload (manufactured migration variants farmed for
 training traces); its tasks are tagged by title marker
 (`is_shape9_task`: "shape 9 variant <CODE>", successor titles
@@ -105,13 +108,16 @@ print(render_markdown(extract))
 CLI against a kanban.db snapshot (opened read-only):
 
 ```bash
-python -m fleetops.scorecard.cli /path/to/kanban.db --cap 8 \
+python -m fleetops.scorecard.cli /path/to/kanban.db --profile-cap 8 \
     --rates rates.json --format markdown
 ```
 
-Config keys (all optional): `profiles` (default kai, george, ned,
-fred; orchestrator folds into fred), `now`, `window_days` (default
-7), `concurrency_cap`, `rate_table`, `electricity_usd`,
+Config keys (all optional): `profiles` (default kai, george, ned
+and the fred family fred, fred2-fred8; orchestrator folds into
+fred), `now`, `window_days` (default 7), `concurrency_cap`
+(optional board-total cap), `profile_cap` (per-profile cap, default
+8; `None` disables), `profile_caps` (per-profile overrides),
+`rate_table`, `electricity_usd`,
 `electricity_usd_all_time`, `reviewers`, `saturation_window_hours`,
 `saturation_share`. Without a caller-supplied rate table the extract
 names the module's `EXAMPLE_RATE_TABLE` — a clearly-labeled example
