@@ -61,7 +61,20 @@ from fleetops.classifier.classifier import (
     first_run_value_success,
 )
 
-DEFAULT_PROFILES = ("kai", "george", "ned", "fred")
+# Dec 18, 2026 (D-2026-12-18-01): the population carries the whole
+# fred family. fred2-fred8 replicas carried most fred volume in the
+# Dec 11-18 window (fred-family first runs 3102 vs 1159 counted) while
+# the packaged population named exact fred only, so the headline
+# judged a fleet that no longer exists. Orchestrator folds into fred.
+FRED_FAMILY = ("fred",) + tuple(f"fred{i}" for i in range(2, 9))
+DEFAULT_PROFILES = ("kai", "george", "ned") + FRED_FAMILY
+
+# Per-profile concurrency cap (D-2026-12-11-02): the board runs 8 per
+# profile; the old total cap 8 sat at-cap 100% of trailing 24h for
+# four Fridays because it no longer binds anything. Saturation is
+# judged per profile against this cap (config data: profile_cap for
+# every population profile, profile_caps for per-profile overrides).
+DEFAULT_PROFILE_CAP = 8
 
 # The module's only built-in rates: a clearly-labeled EXAMPLE table
 # (the invented example rates from the improvement-loop skill's
@@ -123,7 +136,10 @@ def _workload_stratum(task: Mapping[str, Any]) -> str:
 
 
 def _profile_stratum(profile: Optional[str]) -> str:
-    return "fred" if _fold_profile(profile) == "fred" else "non_fred"
+    # The fred stratum is the whole fred family (fred, fred2-fred8,
+    # orchestrator folding into fred), not exact fred alone.
+    folded = _fold_profile(profile)
+    return "fred" if folded in FRED_FAMILY else "non_fred"
 
 _ESTIMATE_RE = re.compile(
     r"Human-equivalent estimate:\s*~?\s*(\d+(?:\.\d+)?)\s*(?:min|minutes)",
@@ -549,12 +565,49 @@ def _token_context(
     return medians, overall, ratio_in
 
 
+def _at_cap_share(
+    runs: Sequence[Mapping[str, Any]],
+    now: float,
+    cap: int,
+    window_hours: float,
+) -> tuple:
+    """(at_cap_share_pct, max_concurrency) over the trailing window,
+    concurrency reconstructed from run start/end intervals."""
+    start = now - window_hours * 3600.0
+    events: List[tuple[float, int]] = []
+    for run in runs:
+        s0, e0 = run.get("started_at"), run.get("ended_at")
+        if not s0:
+            continue
+        s_c = max(float(s0), start)
+        e_c = min(float(e0), now) if e0 else now
+        if e_c > s_c:
+            events.append((s_c, 1))
+            events.append((e_c, -1))
+    events.sort(key=lambda ev: (ev[0], -ev[1]))
+    at_cap_seconds = 0.0
+    concurrency = 0
+    max_concurrency = 0
+    prev = start
+    for when, delta in events:
+        if concurrency >= cap:
+            at_cap_seconds += when - prev
+        concurrency += delta
+        max_concurrency = max(max_concurrency, concurrency)
+        prev = when
+    if concurrency >= cap:
+        at_cap_seconds += now - prev
+    share = at_cap_seconds / (window_hours * 3600.0) if window_hours else 0.0
+    return round(100.0 * share, 1), max_concurrency
+
+
 def _saturation_block(
     all_runs: Sequence[Mapping[str, Any]],
     now: float,
     cap: Optional[int],
     window_hours: float,
     share_threshold: float,
+    profile_caps: Optional[Mapping[str, int]] = None,
 ) -> Dict[str, Any]:
     running = [
         r
@@ -570,35 +623,48 @@ def _saturation_block(
         "sustained_saturation": None,
         "sustained_threshold_share": share_threshold,
         "definition": SATURATION_DEFINITION,
+        "per_profile": {},
     }
-    if not cap:
-        return block
-    block["at_cap_now"] = len(running) >= cap
-    start = now - window_hours * 3600.0
-    events: List[tuple[float, int]] = []
-    for run in all_runs:
-        s, e = run.get("started_at"), run.get("ended_at")
-        if not s:
-            continue
-        s_c = max(float(s), start)
-        e_c = min(float(e), now) if e else now
-        if e_c > s_c:
-            events.append((s_c, 1))
-            events.append((e_c, -1))
-    events.sort(key=lambda ev: (ev[0], -ev[1]))
-    at_cap_seconds = 0.0
-    concurrency = 0
-    prev = start
-    for when, delta in events:
-        if concurrency >= cap:
-            at_cap_seconds += when - prev
-        concurrency += delta
-        prev = when
-    if concurrency >= cap:
-        at_cap_seconds += now - prev
-    share = at_cap_seconds / (window_hours * 3600.0) if window_hours else 0.0
-    block["at_cap_share"] = round(100.0 * share, 1)
-    block["sustained_saturation"] = share >= share_threshold
+    # Per-profile contention (D-2026-12-11-02): each population
+    # profile judged against its own cap. Orchestrator runs fold
+    # into fred, matching the population definition.
+    if profile_caps:
+        per_profile: Dict[str, Any] = {}
+        for profile in sorted(profile_caps):
+            pcap = int(profile_caps[profile])
+            pruns = [
+                r for r in all_runs if _fold_profile(r.get("profile")) == profile
+            ]
+            prunning = [
+                r
+                for r in pruns
+                if r.get("ended_at") is None
+                and r.get("started_at")
+                and r["started_at"] <= now
+            ]
+            share_pct, max_conc = _at_cap_share(pruns, now, pcap, window_hours)
+            per_profile[profile] = {
+                "cap": pcap,
+                "running_runs": len(prunning),
+                "max_concurrency": max_conc,
+                "at_cap_now": len(prunning) >= pcap,
+                "at_cap_share": share_pct,
+                "sustained_saturation": share_pct >= 100.0 * share_threshold,
+            }
+        block["per_profile"] = per_profile
+        block["profile_caps"] = {p: int(profile_caps[p]) for p in sorted(profile_caps)}
+    if cap:
+        block["at_cap_now"] = len(running) >= cap
+        share_pct, _max = _at_cap_share(all_runs, now, int(cap), window_hours)
+        block["at_cap_share"] = share_pct
+        block["sustained_saturation"] = share_pct >= 100.0 * share_threshold
+    elif block["per_profile"]:
+        # No total cap configured: sustained means any profile
+        # sustained at its own cap. at_cap_now/share stay null at
+        # board level -- the per-profile block carries the read.
+        block["sustained_saturation"] = any(
+            p["sustained_saturation"] for p in block["per_profile"].values()
+        )
     return block
 
 
@@ -631,6 +697,13 @@ def build_scorecard(
     cap = cfg.get("concurrency_cap")
     if cap is not None and int(cap) < 1:
         raise ValueError(f"concurrency_cap must be >= 1, got {cap}")
+    profile_cap = cfg.get("profile_cap", DEFAULT_PROFILE_CAP)
+    if profile_cap is not None and int(profile_cap) < 1:
+        raise ValueError(f"profile_cap must be >= 1, got {profile_cap}")
+    profile_caps_cfg = dict(cfg.get("profile_caps") or {})
+    for _p, _c in profile_caps_cfg.items():
+        if int(_c) < 1:
+            raise ValueError(f"profile_caps[{_p!r}] must be >= 1, got {_c}")
     rate_table = dict(cfg.get("rate_table") or EXAMPLE_RATE_TABLE)
     for key in ("input_per_million", "output_per_million"):
         if float(rate_table.get(key, 0)) < 0:
@@ -808,6 +881,17 @@ def build_scorecard(
             int(cap) if cap is not None else None,
             float(cfg.get("saturation_window_hours", SATURATION_WINDOW_HOURS)),
             float(cfg.get("saturation_share", SATURATION_SHARE)),
+            profile_caps=(
+                {
+                    **(
+                        {p: int(profile_cap) for p in sorted(profile_set)}
+                        if profile_set is not None and profile_cap is not None
+                        else {}
+                    ),
+                    **{str(p): int(c) for p, c in profile_caps_cfg.items()},
+                }
+                or None
+            ),
         ),
     }
 
@@ -1014,6 +1098,13 @@ def render_markdown(extract: Mapping[str, Any]) -> str:
         f"- At cap now: {sat['at_cap_now']}; at-cap share over the trailing "
         f"{sat['trailing_window_hours']:g}h: {sat['at_cap_share']}%; "
         f"sustained saturation: {sat['sustained_saturation']}",
-        "",
     ]
+    for profile, pblock in sorted((sat.get("per_profile") or {}).items()):
+        lines.append(
+            f"- {profile}: running {pblock['running_runs']}/{pblock['cap']}, "
+            f"max concurrency {pblock['max_concurrency']}, at-cap share "
+            f"{pblock['at_cap_share']}%, sustained "
+            f"{pblock['sustained_saturation']}"
+        )
+    lines.append("")
     return "\n".join(lines)
