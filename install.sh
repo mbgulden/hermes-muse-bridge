@@ -157,7 +157,7 @@ ssh_cmd() {
   if [ "$TRANSPORT" = "localhost" ]; then
     eval "$1"
   else
-    ssh -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=no \
+    ssh -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new \
         -o UserKnownHostsFile=/dev/null "$BOX_USER@$BOX_HOST" "$1"
   fi
 }
@@ -227,7 +227,7 @@ export BRIDGE_BOX_HOST="$BOX_HOST"
 export BRIDGE_BOX_USER="$BOX_USER"
 export BRIDGE_BOX_HOME="$BOX_HOME"
 export BRIDGE_ASSIGNEE="$ASSIGNEE"
-export BRIDGE_SSH_CMD="ssh -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null $BOX_USER@$BOX_HOST"
+export BRIDGE_SSH_CMD="ssh -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null $BOX_USER@$BOX_HOST"
 EOF
   chmod 600 "$ENV_FILE"
   echo "Wrote $ENV_FILE"

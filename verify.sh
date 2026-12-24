@@ -67,7 +67,7 @@ ssh_box() { # $1 = remote command
   if [ "$TRANSPORT" = "localhost" ]; then
     eval "$1"
   else
-    ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=no \
+    ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new \
         -o UserKnownHostsFile=/dev/null "$BOX_USER@$BOX_HOST" "$1"
   fi
 }
