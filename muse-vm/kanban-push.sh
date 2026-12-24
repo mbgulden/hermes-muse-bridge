@@ -1,6 +1,6 @@
 #!/bin/bash
 # kanban-push.sh — Deliver a kanban event JSON file toward Muse's inbox.
-# Lives on the box (webtop-hermes); called by kanban event hooks.
+# Lives on the box (<fleet-host>); called by kanban event hooks.
 #
 # ARCHITECTURE NOTE (2026-10-19): Muse's VM accesses the tailnet via an
 # outbound-only HTTP CONNECT proxy. There is NO inbound network path from
@@ -13,7 +13,7 @@
 # Usage: kanban-push.sh /path/to/event.json
 set -uo pipefail
 
-MUSE_IP="100.121.81.71"
+MUSE_IP="${MUSE_IP:?set MUSE_IP to the Muse VM tailnet IP}"
 PORT="8899"
 LISTENER_URL="http://${MUSE_IP}:${PORT}/kanban-event"
 FALLBACK_DIR="/home/ubuntu/.hermes/muse-inbox/kanban-events"

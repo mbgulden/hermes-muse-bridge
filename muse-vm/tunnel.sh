@@ -87,7 +87,7 @@ build_ssh_cmd() {
   args+=(-N)
   args+=(-o BatchMode=yes)
   args+=(-o ConnectTimeout=15)
-  args+=(-o StrictHostKeyChecking=no)
+  args+=(-o StrictHostKeyChecking=accept-new)
   args+=(-o UserKnownHostsFile=/dev/null)
   args+=(-o ServerAliveInterval=30)
   args+=(-o ServerAliveCountMax=3)
@@ -110,7 +110,7 @@ build_ssh_cmd() {
 # Publish the live remote port to the box so the daemon knows where to POST
 publish_port() {
   local port=$1
-  ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=no \
+  ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new \
       -o UserKnownHostsFile=/dev/null \
       ${BRIDGE_PROXY_CMD:+-o "ProxyCommand=$BRIDGE_PROXY_CMD"} \
       "$BOX_USER@$BOX_HOST" "echo '$port' > $PORT_FILE" 2>/dev/null
@@ -129,7 +129,7 @@ find_free_port() {
   for i in $(seq 0 $((PORT_COUNT - 1))); do
     local offset=$(((start_offset + i) % PORT_COUNT))
     local port=$((PORT_BASE + offset))
-    if ! ssh -o BatchMode=yes -o ConnectTimeout=8 -o StrictHostKeyChecking=no \
+    if ! ssh -o BatchMode=yes -o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new \
         -o UserKnownHostsFile=/dev/null \
         ${BRIDGE_PROXY_CMD:+-o "ProxyCommand=$BRIDGE_PROXY_CMD"} \
         "$BOX_USER@$BOX_HOST" "ss -tln 2>/dev/null | grep -q ':$port '" >/dev/null 2>&1; then
